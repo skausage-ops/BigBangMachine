@@ -455,6 +455,18 @@ function simStep() {
       }
     }
 
+    // Phototroph seeks nearest energy source when hungry
+    if (pty[i] === 1 && pen[i] < 0.75) {
+      let bestD2 = Infinity, bdx = 0, bdy = 0;
+      for (let si = 0; si < eSrc.length; si++) {
+        const sd2 = tdist2(px[i], py[i], eSrc[si].x, eSrc[si].y);
+        if (sd2 < bestD2) { bestD2 = sd2; bdx = tdelta(eSrc[si].x, px[i]); bdy = tdelta(eSrc[si].y, py[i]); }
+      }
+      const sd = Math.sqrt(bestD2) + 0.001;
+      pvx[i] += bdx / sd * 0.0025;
+      pvy[i] += bdy / sd * 0.0025;
+    }
+
     // Obstacle repulsion
     for (let oi = 0; oi < eObs.length; oi++) {
       const o = eObs[oi];
@@ -472,7 +484,7 @@ function simStep() {
     const iR2 = iR * iR;
     fillNeighbors(px[i], py[i], iR);
     const ti = pty[i];
-    let parasiteNeighborCount = 0;
+    let parasiteNeighborCount = 0, drainableNeighborCount = 0;
 
     for (let ni = 0; ni < nBufCount; ni++) {
       const j = N_BUF[ni];
@@ -493,23 +505,28 @@ function simStep() {
 
       const tj = pty[j];
 
-      // Predator attacks all non-predators; bonus damage vs Parasites
+      // Predator attacks all non-predators; chases prey; bonus damage vs Parasites
       if (ti === 2 && tj !== 2) {
         const atk = gAttack(i) * 0.00045;
-        const bonus = tj === 7 ? 1.8 : 1.0; // Predators counter Parasites
+        const bonus = tj === 7 ? 1.8 : 1.0;
         pen[i] = Math.min(1, pen[i] + atk * bonus);
         pen[j] -= atk * 1.6 * bonus;
+        pvx[i] += dx * inv * 0.003; // chase
+        pvy[i] += dy * inv * 0.003;
       }
-      // Herbivore eats phototrophs
+      // Herbivore eats phototrophs and actively follows them
       if (ti === 3 && tj === 1) {
         pen[i] = Math.min(1, pen[i] + 0.00035);
         pen[j] -= 0.00035;
+        pvx[i] += dx * inv * 0.005;
+        pvy[i] += dy * inv * 0.005;
       }
       // Parasite drains — cannot parasitize Predators (immune) or other Parasites
       if (ti === 7 && tj !== 2 && tj !== 7) {
-        const drain = 0.00009; // reduced from 0.00020 — less runaway profit
+        const drain = 0.00006; // reduced further — obligate host dependency makes up for it
         pen[i] = Math.min(1, pen[i] + drain);
         pen[j] -= drain;
+        drainableNeighborCount++;
       }
       // Count same-type Parasite neighbors (for density penalty below)
       if (ti === 7 && tj === 7) parasiteNeighborCount++;
@@ -522,10 +539,11 @@ function simStep() {
         pen[j] = Math.min(1, pen[j] + 0.00008);
         pen[i] = Math.min(1, pen[i] + 0.000024);
       }
-      // Decomposer thrives on dying
-      if (ti === 4 && pen[j] < 0.12) {
-        pen[i] = Math.min(1, pen[i] + 0.00030);
-        pen[j] -= 0.00015;
+      // Decomposer scavenges struggling AND dying particles
+      if (ti === 4 && pen[j] < 0.30) {
+        const scavenge = pen[j] < 0.12 ? 0.00030 : 0.00012;
+        pen[i] = Math.min(1, pen[i] + scavenge);
+        pen[j] -= scavenge * 0.5;
       }
       // Primordial flee if predator nearby
       if (ti === 0 && tj === 2) {
@@ -543,12 +561,22 @@ function simStep() {
     if (ti === 7 && parasiteNeighborCount > 3) {
       pen[i] -= (parasiteNeighborCount - 3) * 0.00012;
     }
+    // Obligate parasite — no hosts nearby means starvation
+    if (ti === 7 && drainableNeighborCount === 0 && nBufCount > 0) {
+      pen[i] -= 0.00018;
+    }
 
     if (pen[i] <= 0) { toKill.push(i); continue; }
 
     // Reproduction check
     if (pag[i] % REPRO_INTERVAL === 0 && freeList.length > 0) {
-      const thr = gReproThr(i);
+      let thr = gReproThr(i);
+      // Phototrophs near sources are primary producers — reproduce more easily
+      if (pty[i] === 1) {
+        for (let si = 0; si < eSrc.length; si++) {
+          if (tdist2(px[i], py[i], eSrc[si].x, eSrc[si].y) < 0.0144) { thr *= 0.6; break; }
+        }
+      }
       if (pen[i] > thr && aliveCount + toRepro.length < MAX_P - 1) {
         toRepro.push(i);
       }
