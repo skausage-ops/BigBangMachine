@@ -214,6 +214,7 @@ let chartDRateBuf = new Float32Array(CHART_CAP);
 let chartSpecBuf  = Array.from({length: NTYPES}, () => new Float32Array(CHART_CAP));
 let chartPtr = 0, chartLen = 0;
 let lastChartSampleT = 0, lastDashT = 0;
+let stagnantFrames = 0, lastPulseBirths = 0, lastPulseDeaths = 0;
 let prevChartBirths = 0, prevChartDeaths = 0;
 
 // ============================================================
@@ -341,7 +342,10 @@ function spawn(parent) {
       sg(i, g, v);
     }
     if (rand() < mr * 2.5) {
-      pty[i] = (pty[parent] + ri(3) - 1 + NTYPES) % NTYPES;
+      // 70% forward (+1), 20% backward (-1), 10% same — biases evolution away from Parasite
+      const r = rand();
+      const delta = r < 0.70 ? 1 : (r < 0.90 ? -1 : 0);
+      pty[i] = (pty[parent] + delta + NTYPES) % NTYPES;
       mutated = true;
     }
     if (mutated && rand() < 0.05) addEv('mutation', `${T_NAMES[pty[i]]} evolved`, 'mutation');
@@ -468,6 +472,7 @@ function simStep() {
     const iR2 = iR * iR;
     fillNeighbors(px[i], py[i], iR);
     const ti = pty[i];
+    let parasiteNeighborCount = 0;
 
     for (let ni = 0; ni < nBufCount; ni++) {
       const j = N_BUF[ni];
@@ -502,17 +507,20 @@ function simStep() {
       }
       // Parasite drains — cannot parasitize Predators (immune) or other Parasites
       if (ti === 7 && tj !== 2 && tj !== 7) {
-        const drain = 0.00020;
+        const drain = 0.00009; // reduced from 0.00020 — less runaway profit
         pen[i] = Math.min(1, pen[i] + drain);
         pen[j] -= drain;
       }
-      // Symbiont gains from same type
+      // Count same-type Parasite neighbors (for density penalty below)
+      if (ti === 7 && tj === 7) parasiteNeighborCount++;
+      // Symbiont gains from same type (boosted from 0.00008)
       if (ti === 5 && ti === tj) {
-        pen[i] = Math.min(1, pen[i] + 0.00008);
+        pen[i] = Math.min(1, pen[i] + 0.00025);
       }
-      // Catalyst boosts neighbors
+      // Catalyst boosts neighbors and recovers 30% back (altruism now viable)
       if (ti === 6 && d < iR * 0.5 && pen[j] > 0.4) {
         pen[j] = Math.min(1, pen[j] + 0.00008);
+        pen[i] = Math.min(1, pen[i] + 0.000024);
       }
       // Decomposer thrives on dying
       if (ti === 4 && pen[j] < 0.12) {
@@ -524,6 +532,16 @@ function simStep() {
         pvx[i] -= dx * inv * 0.008;
         pvy[i] -= dy * inv * 0.008;
       }
+      // Parasite flees Phototrophs (spatial niche separation)
+      if (ti === 7 && tj === 1) {
+        pvx[i] -= dx * inv * 0.007;
+        pvy[i] -= dy * inv * 0.007;
+      }
+    }
+
+    // Parasite density penalty — crowded Parasites starve (over-exploitation)
+    if (ti === 7 && parasiteNeighborCount > 3) {
+      pen[i] -= (parasiteNeighborCount - 3) * 0.00012;
     }
 
     if (pen[i] <= 0) { toKill.push(i); continue; }
@@ -845,6 +863,17 @@ function addEv(type, msg, cls) {
 }
 
 // ============================================================
+// EXTINCTION PULSE
+// ============================================================
+function extinctionPulse() {
+  let n = 0;
+  for (let ai = 0; ai < aliveList.length; ai++) {
+    if (rand() < 0.05) { pty[aliveList[ai]] = ri(NTYPES); n++; }
+  }
+  addEv('evo', `EXTINCTION PULSE — ${n} forced mutations`, 'evo');
+}
+
+// ============================================================
 // CHART WINDOW + EXPORT
 // ============================================================
 function openChart() {
@@ -994,6 +1023,17 @@ function loop(t) {
   render();
   // Time-based dashboard update (fixes freeze when speedMult is a multiple of 8)
   if (t - lastDashT >= 100) { updateDash(); lastDashT = t; }
+  // Stagnation detection — trigger extinction pulse if no births/deaths for ~8 seconds
+  if (!paused) {
+    if (totBirths === lastPulseBirths && totDeaths === lastPulseDeaths) {
+      stagnantFrames++;
+      if (stagnantFrames >= 480) { extinctionPulse(); stagnantFrames = 0; }
+    } else {
+      stagnantFrames = 0;
+      lastPulseBirths = totBirths;
+      lastPulseDeaths = totDeaths;
+    }
+  }
   // Chart data sampling every 500ms
   if (t - lastChartSampleT >= 500) {
     const db = totBirths - prevChartBirths;
@@ -1043,26 +1083,39 @@ function initUniverse(seed) {
   rEn  = new Float32Array(MAX_P);
   rTy  = new Float32Array(MAX_P);
 
-  // All particles start as Primordial — other types emerge via mutation
+  // Seeded diversity: 60% Primordial, ~6% each of types 1-5, ~5% each of 6-7
+  // Pre-populates the food chain so no single type can dominate before others exist
+  function seedType() {
+    const r = rand();
+    if (r < 0.60) return 0;
+    if (r < 0.66) return 1;
+    if (r < 0.72) return 2;
+    if (r < 0.78) return 3;
+    if (r < 0.84) return 4;
+    if (r < 0.90) return 5;
+    if (r < 0.95) return 6;
+    return 7;
+  }
   for (let n = 0; n < cfg.cap && freeList.length > 0; n++) {
     const i = freeList.pop();
     pal[i] = 1; pag[i] = 0;
     px[i] = rand(); py[i] = rand();
     pvx[i] = rf(-0.003, 0.003); pvy[i] = rf(-0.003, 0.003);
     pen[i] = rf(0.4, 0.8);
-    pty[i] = 0; // Primordial — all others must evolve
+    pty[i] = seedType();
     for (let g = 0; g < GENOME; g++) sg(i, g, ri(256));
     sg(i, 2, 80 + ri(120));
     sg(i, 3, 80 + ri(100));
     sg(i, 4, 70 + ri(120));
   }
 
-  // Reset chart state
+  // Reset chart + stagnation state
   chartPtr = 0; chartLen = 0;
   prevChartBirths = 0; prevChartDeaths = 0; lastChartSampleT = 0;
+  stagnantFrames = 0; lastPulseBirths = 0; lastPulseDeaths = 0;
   genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
 
-  addEv('evo', `Genesis — ${cfg.cap} Primordials seeded. Evolution begins.`, 'evo');
+  addEv('evo', `Genesis — ${cfg.cap} particles seeded across all species. Let the selection begin.`, 'evo');
   updateDash();
 }
 
