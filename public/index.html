@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Freehold Genesis Engine</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; color: #0f0; }
+canvas#c { display: block; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; }
+
+.panel {
+  position: fixed;
+  background: rgba(0, 12, 0, 0.88);
+  border: 1px solid #0a0;
+  border-radius: 3px;
+  padding: 9px 11px;
+  font-size: 11px;
+  backdrop-filter: blur(6px);
+  user-select: none;
+}
+.panel h3 {
+  color: #0e0;
+  font-size: 9px;
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  margin-bottom: 7px;
+  border-bottom: 1px solid #040;
+  padding-bottom: 4px;
+}
+#p-status  { top: 10px; left: 10px; width: 176px; }
+#p-species { top: 10px; right: 10px; width: 208px; }
+#p-phylo   { top: 230px; right: 10px; width: 208px; }
+#p-controls{ bottom: 10px; right: 10px; width: 208px; }
+#p-events  { bottom: 10px; left: 10px; width: 276px; max-height: 190px; }
+#p-inspect { bottom: 210px; left: 10px; width: 220px; }
+
+.sr { display: flex; justify-content: space-between; margin: 3px 0; color: #0b0; font-size: 10px; }
+.sv { color: #0f0; font-weight: bold; }
+
+.sp-row { display: flex; align-items: center; gap: 5px; margin: 3px 0; }
+.sp-dot  { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.sp-name { font-size: 9px; color: #0a0; width: 68px; overflow: hidden; white-space: nowrap; }
+.sp-bg   { flex: 1; height: 4px; background: #010; border-radius: 2px; }
+.sp-bar  { height: 100%; border-radius: 2px; transition: width 0.4s; }
+.sp-cnt  { width: 32px; text-align: right; color: #0f0; font-size: 9px; }
+
+.ev-item { font-size: 9px; color: #060; margin: 2px 0; border-left: 2px solid #030; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-item.birth    { border-color: #0d0; color: #0c0; }
+.ev-item.death    { border-color: #900; color: #a00; }
+.ev-item.mutation { border-color: #880; color: #aa0; }
+.ev-item.evo      { border-color: #088; color: #0aa; }
+#ev-list { overflow: hidden; max-height: 130px; }
+
+.if { font-size: 10px; color: #0b0; margin: 2px 0; }
+.if span { color: #0f0; }
+.g-row { display: flex; gap: 2px; margin: 5px 0; flex-wrap: wrap; }
+.g-byte { width: 22px; height: 18px; background: #010; border: 1px solid #040; border-radius: 2px;
+  display: flex; align-items: center; justify-content: center; font-size: 8px; }
+
+button {
+  background: #010; color: #0e0; border: 1px solid #060;
+  padding: 5px 0; font-family: 'Courier New', monospace;
+  font-size: 10px; cursor: pointer; width: 100%; margin: 2px 0;
+  letter-spacing: 1px; transition: background 0.15s, border-color 0.15s;
+}
+button:hover { background: #020; border-color: #0f0; color: #0f0; }
+
+.sl-row { margin: 5px 0; }
+.sl-row label { display: flex; justify-content: space-between; font-size: 9px; color: #080; margin-bottom: 2px; }
+input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: pointer; }
+
+.kw { display: inline-block; background: #010; border: 1px solid #040; border-radius: 2px;
+  padding: 0 3px; font-size: 8px; color: #060; }
+#help { font-size: 8px; color: #040; margin-top: 6px; line-height: 1.7; }
+
+#paused { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  font-size: 52px; color: rgba(0,255,0,0.25); letter-spacing: 10px;
+  pointer-events: none; display: none; }
+
+#seed-row { display: flex; gap: 4px; margin: 3px 0; }
+#seed-input {
+  flex: 1; background: #010; color: #0f0; border: 1px solid #060;
+  padding: 4px 6px; font-family: 'Courier New', monospace; font-size: 10px;
+}
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="paused">PAUSED</div>
+
+<!-- Universe Status -->
+<div class="panel" id="p-status">
+  <h3>Universe Status</h3>
+  <div class="sr"><span>TICK</span><span class="sv" id="s-tick">0</span></div>
+  <div class="sr"><span>ALIVE</span><span class="sv" id="s-alive">0</span></div>
+  <div class="sr"><span>BIRTHS</span><span class="sv" id="s-births">0</span></div>
+  <div class="sr"><span>DEATHS</span><span class="sv" id="s-deaths">0</span></div>
+  <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
+  <div class="sr"><span>AVG ENERGY</span><span class="sv" id="s-eng">0.000</span></div>
+  <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
+</div>
+
+<!-- Species Panel -->
+<div class="panel" id="p-species">
+  <h3>Species</h3>
+  <div id="sp-list"></div>
+</div>
+
+<!-- Phylogenetic Mini-map -->
+<div class="panel" id="p-phylo">
+  <h3>Lineage Map</h3>
+  <canvas id="phylo" width="186" height="110"></canvas>
+</div>
+
+<!-- Controls -->
+<div class="panel" id="p-controls">
+  <h3>Controls</h3>
+  <button id="btn-new">NEW UNIVERSE</button>
+  <button id="btn-pause">PAUSE [SPACE]</button>
+  <div id="seed-row">
+    <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
+    <button style="width:auto;padding:5px 8px" id="btn-seed">GO</button>
+  </div>
+  <div class="sl-row">
+    <label><span>SPEED</span><span id="lbl-spd">1×</span></label>
+    <input type="range" id="sl-spd" min="0" max="4" step="1" value="0">
+  </div>
+  <div class="sl-row">
+    <label><span>MUTATION</span><span id="lbl-mut">0.010</span></label>
+    <input type="range" id="sl-mut" min="1" max="200" step="1" value="10">
+  </div>
+  <div class="sl-row">
+    <label><span>ENERGY FLUX</span><span id="lbl-flux">1.0×</span></label>
+    <input type="range" id="sl-flux" min="10" max="300" step="5" value="100">
+  </div>
+  <div class="sl-row">
+    <label><span>CAPACITY</span><span id="lbl-cap">5000</span></label>
+    <input type="range" id="sl-cap" min="500" max="10000" step="500" value="5000">
+  </div>
+  <div id="help">
+    <span class="kw">SPACE</span> pause &nbsp;<span class="kw">R</span> new universe<br>
+    <span class="kw">+</span>/<span class="kw">-</span> speed &nbsp;<span class="kw">T</span> trails<br>
+    <span class="kw">F</span> follow random &nbsp;<span class="kw">S</span> screenshot<br>
+    Click canvas to inspect nearest particle
+  </div>
+</div>
+
+<!-- Particle Inspector -->
+<div class="panel" id="p-inspect">
+  <h3>Inspector</h3>
+  <div id="inspect-body"><div class="if" style="color:#040">Click a particle to inspect</div></div>
+</div>
+
+<!-- Evolutionary Events -->
+<div class="panel" id="p-events">
+  <h3>Evolutionary Events</h3>
+  <div id="ev-list"></div>
+</div>
+
+<script>
+'use strict';
+
+// ============================================================
+// CONFIG
+// ============================================================
+const GS = 32;                 // spatial grid size (GS×GS cells)
+const GENOME = 8;              // bytes per genome
+const NTYPES = 8;
+const ESRC_N = 30;             // energy sources
+const OBS_N  = 12;             // obstacles
+const MAX_EVENTS = 60;
+const DRAIN_BASE = 0.000035;
+const ENERGY_GAIN = 0.00055;
+const SPEEDS = [1, 2, 4, 8, 16];
+
+const T_NAMES  = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
+const T_CSS    = ['#888','#1e1','#e22','#36f','#d72','#1ee','#ee1','#b1f'];
+const T_COLOR  = [
+  [0.50,0.50,0.50],[0.10,0.90,0.10],[0.90,0.12,0.12],[0.20,0.40,0.95],
+  [0.85,0.45,0.05],[0.10,0.90,0.90],[0.95,0.90,0.10],[0.70,0.10,0.95]
+];
+
+// ============================================================
+// STATE
+// ============================================================
+let cfg = { cap: 5000, mutBase: 0.01, energyFlux: 1.0, speedMult: 1, trails: false };
+
+let MAX_P, px, py, pvx, pvy, pen, pty, pge, pag, pal;
+let freeList, aliveList, aliveCount;
+let hashCells;
+let eSrc, eObs;
+let eSrcPos, eSrcStr;
+let tick, paused, totBirths, totDeaths, totMuts, selIdx;
+let evLog = [];
+
+// Neighbor buffer — avoids per-particle allocation
+const N_BUF = new Int32Array(2048);
+let nBufCount = 0;
+
+// ============================================================
+// PRNG
+// ============================================================
+let _seed = 0;
+function seedRand(s) { _seed = (s | 0) ^ 0x12345678; }
+function rand() {
+  _seed += 0x6D2B79F5;
+  let t = _seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function ri(n) { return (rand() * n) | 0; }
+function rf(a, b) { return a + rand() * (b - a); }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+// ============================================================
+// TOROIDAL MATH
+// ============================================================
+function wrap(v) { return v < 0 ? v + 1 : v > 1 ? v - 1 : v; }
+function tdelta(a, b) { let d = b - a; if (d > 0.5) d -= 1; if (d < -0.5) d += 1; return d; }
+function tdist2(ax, ay, bx, by) {
+  let dx = ax - bx, dy = ay - by;
+  if (dx < 0) dx = -dx; if (dx > 0.5) dx = 1 - dx;
+  if (dy < 0) dy = -dy; if (dy > 0.5) dy = 1 - dy;
+  return dx*dx + dy*dy;
+}
+
+// ============================================================
+// GENOME HELPERS
+// ============================================================
+function gg(i, g) { return pge[i * GENOME + g]; }
+function sg(i, g, v) { pge[i * GENOME + g] = v & 0xFF; }
+function gAffinity(i, t)  { return (gg(i, 0) >> t) & 1; }
+function gAttack(i)       { return gg(i, 1) / 255; }
+function gEfficiency(i)   { return 0.5 + gg(i, 2) / 510; }
+function gReproThr(i)     { return 0.50 + gg(i, 3) / 512; }
+function gSpeed(i)        { return 0.0008 + gg(i, 4) / 12000; }
+function gRadius(i)       { return 0.018 + gg(i, 5) / 5500; }
+function gMutRate(i)      { return gg(i, 6) / 5000; }
+function gFlag(i, bit)    { return (gg(i, 7) >> bit) & 1; }
+
+// ============================================================
+// SPATIAL HASH
+// ============================================================
+function initHash() {
+  hashCells = new Array(GS * GS);
+  for (let i = 0; i < GS * GS; i++) hashCells[i] = [];
+}
+
+function buildHash() {
+  for (let i = 0; i < GS * GS; i++) hashCells[i].length = 0;
+  aliveList.length = 0;
+  aliveCount = 0;
+  for (let i = 0; i < MAX_P; i++) {
+    if (!pal[i]) continue;
+    aliveList.push(i);
+    aliveCount++;
+    const gx = (px[i] * GS) | 0;
+    const gy = (py[i] * GS) | 0;
+    hashCells[(gy < GS ? gy : GS-1) * GS + (gx < GS ? gx : GS-1)].push(i);
+  }
+}
+
+function fillNeighbors(x, y, radius) {
+  nBufCount = 0;
+  const cR = ((radius * GS) | 0) + 1;
+  const gx0 = (x * GS) | 0;
+  const gy0 = (y * GS) | 0;
+  for (let dy = -cR; dy <= cR; dy++) {
+    for (let dx = -cR; dx <= cR; dx++) {
+      const gx = ((gx0 + dx) % GS + GS) % GS;
+      const gy = ((gy0 + dy) % GS + GS) % GS;
+      const cell = hashCells[gy * GS + gx];
+      for (let k = 0; k < cell.length; k++) {
+        if (nBufCount < 2048) N_BUF[nBufCount++] = cell[k];
+      }
+    }
+  }
+}
+
+// ============================================================
+// PARTICLE LIFECYCLE
+// ============================================================
+function allocParticles() {
+  px  = new Float32Array(MAX_P);
+  py  = new Float32Array(MAX_P);
+  pvx = new Float32Array(MAX_P);
+  pvy = new Float32Array(MAX_P);
+  pen = new Float32Array(MAX_P);
+  pty = new Uint8Array(MAX_P);
+  pge = new Uint8Array(MAX_P * GENOME);
+  pag = new Uint32Array(MAX_P);
+  pal = new Uint8Array(MAX_P);
+  freeList  = [];
+  aliveList = [];
+  aliveCount = 0;
+  for (let i = MAX_P - 1; i >= 0; i--) freeList.push(i);
+}
+
+function spawn(parent) {
+  if (!freeList.length) return -1;
+  const i = freeList.pop();
+  pal[i] = 1; pag[i] = 0;
+
+  if (parent >= 0 && pal[parent]) {
+    // Inherit from parent
+    px[i]  = wrap(px[parent]  + rf(-0.008, 0.008));
+    py[i]  = wrap(py[parent]  + rf(-0.008, 0.008));
+    pvx[i] = pvx[parent] * 0.5 + rf(-0.002, 0.002);
+    pvy[i] = pvy[parent] * 0.5 + rf(-0.002, 0.002);
+    pen[i] = pen[parent] * 0.42;
+    pen[parent] *= 0.52;
+    pty[i] = pty[parent];
+
+    const mr = gMutRate(parent) + cfg.mutBase;
+    let mutated = false;
+    for (let g = 0; g < GENOME; g++) {
+      let v = gg(parent, g);
+      if (rand() < mr)         { v ^= (1 << ri(8)); mutated = true; totMuts++; }
+      if (rand() < mr * 0.08)  { v = ri(256);       mutated = true; totMuts++; }
+      if (rand() < mr * 0.04)  { v = gg(parent, ri(GENOME)); mutated = true; totMuts++; }
+      sg(i, g, v);
+    }
+    if (rand() < mr * 2.5) {
+      pty[i] = (pty[parent] + ri(3) - 1 + NTYPES) % NTYPES;
+      mutated = true;
+    }
+    if (mutated && rand() < 0.05) addEv('mutation', `${T_NAMES[pty[i]]} evolved`, 'mutation');
+    totBirths++;
+    if (rand() < 0.03) addEv('birth', `${T_NAMES[pty[i]]} born`, 'birth');
+  } else {
+    // Spontaneous
+    px[i]  = rand(); py[i]  = rand();
+    pvx[i] = rf(-0.003, 0.003);
+    pvy[i] = rf(-0.003, 0.003);
+    pen[i] = rf(0.3, 0.72);
+    pty[i] = ri(NTYPES);
+    for (let g = 0; g < GENOME; g++) sg(i, g, ri(256));
+    // bias genes for initial viability
+    sg(i, 2, 80 + ri(120));
+    sg(i, 3, 80 + ri(100));
+    sg(i, 4, 70 + ri(120));
+  }
+  return i;
+}
+
+function kill(i) {
+  if (!pal[i]) return;
+  pal[i] = 0; pen[i] = 0;
+  freeList.push(i);
+  totDeaths++;
+  if (rand() < 0.015) addEv('death', `${T_NAMES[pty[i]]} died (age ${pag[i]})`, 'death');
+}
+
+// ============================================================
+// ENVIRONMENT
+// ============================================================
+function initEnv() {
+  eSrc = [];
+  for (let i = 0; i < ESRC_N; i++) {
+    eSrc.push({
+      x: rand(), y: rand(),
+      str: rf(0.35, 1.0),
+      r:   rf(0.03, 0.09),
+      dvx: rf(-0.0002, 0.0002),
+      dvy: rf(-0.0002, 0.0002),
+    });
+  }
+  eObs = [];
+  for (let i = 0; i < OBS_N; i++) {
+    eObs.push({ x: rand(), y: rand(), r: rf(0.012, 0.038) });
+  }
+  eSrcPos = new Float32Array(ESRC_N * 2);
+  eSrcStr = new Float32Array(ESRC_N);
+}
+
+function tickEnv() {
+  for (let i = 0; i < eSrc.length; i++) {
+    const s = eSrc[i];
+    s.x = wrap(s.x + s.dvx);
+    s.y = wrap(s.y + s.dvy);
+    s.str = clamp(s.str + rf(-0.0008, 0.0008), 0.1, 1.0);
+    if (rand() < 0.002) { s.dvx = rf(-0.0002, 0.0002); s.dvy = rf(-0.0002, 0.0002); }
+    eSrcPos[i*2]   = s.x;
+    eSrcPos[i*2+1] = s.y;
+    eSrcStr[i]     = s.str;
+  }
+}
+
+// ============================================================
+// SIMULATION UPDATE
+// ============================================================
+const REPRO_INTERVAL = 28;
+let toKill = [], toRepro = [];
+
+function simStep() {
+  buildHash();
+  tickEnv();
+
+  toKill.length = 0;
+  toRepro.length = 0;
+
+  const flux = cfg.energyFlux;
+  const spMult = cfg.speedMult;
+
+  for (let idx = 0; idx < aliveList.length; idx++) {
+    const i = aliveList[idx];
+    pag[i]++;
+
+    // Drain
+    pen[i] -= DRAIN_BASE * flux;
+
+    // Movement
+    const spd = gSpeed(i) * spMult * 18;
+    px[i] = wrap(px[i] + pvx[i] * spd);
+    py[i] = wrap(py[i] + pvy[i] * spd);
+    pvx[i] = pvx[i] * 0.96 + rf(-0.0018, 0.0018);
+    pvy[i] = pvy[i] * 0.96 + rf(-0.0018, 0.0018);
+    // Cap velocity
+    const vl = pvx[i]*pvx[i] + pvy[i]*pvy[i];
+    if (vl > 0.012) { const inv = 0.11 / Math.sqrt(vl); pvx[i] *= inv; pvy[i] *= inv; }
+
+    // Energy sources
+    for (let si = 0; si < eSrc.length; si++) {
+      const s = eSrc[si];
+      const d2 = tdist2(px[i], py[i], s.x, s.y);
+      const r2 = s.r * s.r;
+      if (d2 < r2) {
+        const ratio = 1 - Math.sqrt(d2) / s.r;
+        const gain = ENERGY_GAIN * s.str * gEfficiency(i) * ratio * flux;
+        pen[i] = Math.min(1, pen[i] + gain * (pty[i] === 1 ? 1.5 : 1));
+      }
+    }
+
+    // Obstacle repulsion
+    for (let oi = 0; oi < eObs.length; oi++) {
+      const o = eObs[oi];
+      const d2 = tdist2(px[i], py[i], o.x, o.y);
+      if (d2 < o.r * o.r) {
+        const dx = tdelta(o.x, px[i]), dy = tdelta(o.y, py[i]);
+        const d = Math.sqrt(d2) || 0.001;
+        pvx[i] += dx / d * 0.012;
+        pvy[i] += dy / d * 0.012;
+      }
+    }
+
+    // Neighbor interactions
+    const iR = gRadius(i);
+    const iR2 = iR * iR;
+    fillNeighbors(px[i], py[i], iR);
+    const ti = pty[i];
+
+    for (let ni = 0; ni < nBufCount; ni++) {
+      const j = N_BUF[ni];
+      if (j === i || !pal[j]) continue;
+      const d2 = tdist2(px[i], py[i], px[j], py[j]);
+      if (d2 > iR2 || d2 < 1e-8) continue;
+      const d = Math.sqrt(d2);
+
+      const dx = tdelta(px[j], px[i]);
+      const dy = tdelta(py[j], py[i]);
+      const inv = 1 / (d + 0.001);
+
+      // Affinity-based movement
+      const attr = gAffinity(i, pty[j]);
+      const frc = (attr ? 1 : -1) * (1 - d / iR) * 0.004;
+      pvx[i] += dx * inv * frc;
+      pvy[i] += dy * inv * frc;
+
+      const tj = pty[j];
+
+      // Predator attacks all non-predators
+      if (ti === 2 && tj !== 2) {
+        const atk = gAttack(i) * 0.00045;
+        pen[i] = Math.min(1, pen[i] + atk);
+        pen[j] -= atk * 1.6;
+      }
+      // Herbivore eats phototrophs
+      if (ti === 3 && tj === 1) {
+        pen[i] = Math.min(1, pen[i] + 0.00035);
+        pen[j] -= 0.00035;
+      }
+      // Parasite drains
+      if (ti === 7) {
+        const drain = 0.00020;
+        pen[i] = Math.min(1, pen[i] + drain);
+        pen[j] -= drain;
+      }
+      // Symbiont gains from same type
+      if (ti === 5 && ti === tj) {
+        pen[i] = Math.min(1, pen[i] + 0.00008);
+      }
+      // Catalyst boosts neighbors
+      if (ti === 6 && d < iR * 0.5 && pen[j] > 0.4) {
+        pen[j] = Math.min(1, pen[j] + 0.00008);
+      }
+      // Decomposer thrives on dying
+      if (ti === 4 && pen[j] < 0.12) {
+        pen[i] = Math.min(1, pen[i] + 0.00030);
+        pen[j] -= 0.00015;
+      }
+      // Primordial flee if predator nearby
+      if (ti === 0 && tj === 2) {
+        pvx[i] -= dx * inv * 0.008;
+        pvy[i] -= dy * inv * 0.008;
+      }
+    }
+
+    if (pen[i] <= 0) { toKill.push(i); continue; }
+
+    // Reproduction check
+    if (pag[i] % REPRO_INTERVAL === 0 && freeList.length > 0) {
+      const thr = gReproThr(i);
+      if (pen[i] > thr && aliveCount + toRepro.length < MAX_P - 1) {
+        toRepro.push(i);
+      }
+    }
+  }
+
+  // Apply kills
+  for (let k = 0; k < toKill.length; k++) kill(toKill[k]);
+
+  // Apply reproduction
+  for (let k = 0; k < toRepro.length; k++) {
+    if (pal[toRepro[k]] && freeList.length > 0) spawn(toRepro[k]);
+  }
+
+  // Emergency re-seeding
+  if (aliveCount < 80 && freeList.length > 0) {
+    for (let n = 0; n < 30 && freeList.length > 0; n++) spawn(-1);
+    addEv('evo', 'Mass emergence — population rescued', 'evo');
+  }
+
+  tick++;
+}
+
+// ============================================================
+// WEBGL
+// ============================================================
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl', {
+  antialias: false, alpha: false,
+  premultipliedAlpha: false,
+  preserveDrawingBuffer: false,
+});
+if (!gl) { alert('WebGL not supported'); }
+
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+  if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+}
+resize();
+window.addEventListener('resize', resize);
+
+// --- Particle program ---
+const VS_P = `
+attribute vec2 a_pos;
+attribute float a_energy;
+attribute float a_type;
+varying float v_e;
+varying float v_t;
+void main(){
+  gl_Position = vec4(a_pos.x*2.0-1.0, 1.0-a_pos.y*2.0, 0.0, 1.0);
+  gl_PointSize = 2.5 + a_energy * 4.0;
+  v_e = a_energy; v_t = a_type;
+}`;
+
+const FS_P = `
+precision mediump float;
+varying float v_e;
+varying float v_t;
+vec3 tc(float t){
+  if(t<0.5) return vec3(0.50,0.50,0.50);
+  if(t<1.5) return vec3(0.10,0.90,0.10);
+  if(t<2.5) return vec3(0.90,0.12,0.12);
+  if(t<3.5) return vec3(0.20,0.40,0.95);
+  if(t<4.5) return vec3(0.85,0.45,0.05);
+  if(t<5.5) return vec3(0.10,0.90,0.90);
+  if(t<6.5) return vec3(0.95,0.90,0.10);
+  return vec3(0.70,0.10,0.95);
+}
+void main(){
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float d = length(uv);
+  if(d > 0.5) discard;
+  float core = 1.0 - smoothstep(0.0, 0.25, d);
+  float glow = 1.0 - smoothstep(0.1,  0.5,  d);
+  float a = (core*0.85 + glow*0.4) * v_e;
+  vec3 col = tc(v_t);
+  col = mix(col, vec3(1.0), core * 0.45 * v_e);
+  gl_FragColor = vec4(col * a, a);
+}`;
+
+// --- Energy source program ---
+const VS_E = `
+attribute vec2 a_pos;
+attribute float a_str;
+varying float v_s;
+void main(){
+  gl_Position = vec4(a_pos.x*2.0-1.0, 1.0-a_pos.y*2.0, 0.0, 1.0);
+  gl_PointSize = 55.0 * a_str + 25.0;
+  v_s = a_str;
+}`;
+const FS_E = `
+precision mediump float;
+varying float v_s;
+void main(){
+  vec2 uv = gl_PointCoord - vec2(0.5);
+  float d = length(uv);
+  if(d > 0.5) discard;
+  float g = 1.0 - smoothstep(0.0, 0.5, d);
+  gl_FragColor = vec4(1.0, 0.88, 0.3, g*g * v_s * 0.22);
+}`;
+
+function mkShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+function mkProg(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, mkShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, mkShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const pPart = mkProg(VS_P, FS_P);
+const pEngy = mkProg(VS_E, FS_E);
+
+// Cache attribute locations
+const L = {
+  pp: gl.getAttribLocation(pPart, 'a_pos'),
+  pe: gl.getAttribLocation(pPart, 'a_energy'),
+  pt: gl.getAttribLocation(pPart, 'a_type'),
+  ep: gl.getAttribLocation(pEngy, 'a_pos'),
+  es: gl.getAttribLocation(pEngy, 'a_str'),
+};
+
+const bPos  = gl.createBuffer();
+const bEn   = gl.createBuffer();
+const bTy   = gl.createBuffer();
+const bEPos = gl.createBuffer();
+const bEStr = gl.createBuffer();
+
+let rPos, rEn, rTy; // render arrays, allocated once
+
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive
+
+function render() {
+  if (cfg.trails) {
+    gl.clearColor(0.008, 0.008, 0.015, 0.18);
+  } else {
+    gl.clearColor(0.008, 0.008, 0.015, 1.0);
+  }
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  // Energy sources
+  gl.useProgram(pEngy);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bEPos);
+  gl.bufferData(gl.ARRAY_BUFFER, eSrcPos, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.ep);
+  gl.vertexAttribPointer(L.ep, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bEStr);
+  gl.bufferData(gl.ARRAY_BUFFER, eSrcStr, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.es);
+  gl.vertexAttribPointer(L.es, 1, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, ESRC_N);
+
+  // Particles
+  const n = aliveCount;
+  if (!n) return;
+  let ri = 0;
+  for (let ai = 0; ai < aliveList.length; ai++) {
+    const i = aliveList[ai];
+    rPos[ri*2]   = px[i];
+    rPos[ri*2+1] = py[i];
+    rEn[ri] = pen[i];
+    rTy[ri] = pty[i];
+    ri++;
+  }
+
+  gl.useProgram(pPart);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPos);
+  gl.bufferData(gl.ARRAY_BUFFER, rPos.subarray(0, n*2), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.pp);
+  gl.vertexAttribPointer(L.pp, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bEn);
+  gl.bufferData(gl.ARRAY_BUFFER, rEn.subarray(0, n), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.pe);
+  gl.vertexAttribPointer(L.pe, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bTy);
+  gl.bufferData(gl.ARRAY_BUFFER, rTy.subarray(0, n), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.pt);
+  gl.vertexAttribPointer(L.pt, 1, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, n);
+}
+
+// ============================================================
+// DASHBOARD
+// ============================================================
+let frameCount = 0, lastFpsT = performance.now(), fps = 0;
+
+function updateDash() {
+  const now = performance.now();
+  frameCount++;
+  if (now - lastFpsT > 600) {
+    fps = Math.round(frameCount * 1000 / (now - lastFpsT));
+    frameCount = 0; lastFpsT = now;
+  }
+
+  document.getElementById('s-tick').textContent   = tick.toLocaleString();
+  document.getElementById('s-alive').textContent  = aliveCount.toLocaleString();
+  document.getElementById('s-births').textContent = totBirths.toLocaleString();
+  document.getElementById('s-deaths').textContent = totDeaths.toLocaleString();
+  document.getElementById('s-muts').textContent   = totMuts.toLocaleString();
+  document.getElementById('s-fps').textContent    = fps;
+
+  let sumE = 0;
+  for (let ai = 0; ai < aliveList.length; ai++) sumE += pen[aliveList[ai]];
+  document.getElementById('s-eng').textContent = aliveCount ? (sumE/aliveCount).toFixed(3) : '0.000';
+
+  // Species
+  const counts = new Array(NTYPES).fill(0);
+  for (let ai = 0; ai < aliveList.length; ai++) counts[pty[aliveList[ai]]]++;
+  const maxC = Math.max(...counts, 1);
+  let html = '';
+  for (let t = 0; t < NTYPES; t++) {
+    const pct = (counts[t] / maxC * 100) | 0;
+    html += `<div class="sp-row">
+      <div class="sp-dot" style="background:${T_CSS[t]}"></div>
+      <div class="sp-name">${T_NAMES[t]}</div>
+      <div class="sp-bg"><div class="sp-bar" style="width:${pct}%;background:${T_CSS[t]}"></div></div>
+      <div class="sp-cnt">${counts[t]}</div>
+    </div>`;
+  }
+  document.getElementById('sp-list').innerHTML = html;
+
+  // Inspector
+  if (selIdx >= 0 && pal[selIdx]) {
+    const i = selIdx;
+    let gHtml = '<div class="g-row">';
+    for (let g = 0; g < GENOME; g++) {
+      const v = gg(i, g);
+      const hue = (v / 255 * 120) | 0;
+      gHtml += `<div class="g-byte" style="color:hsl(${hue},80%,60%)">${v.toString(16).toUpperCase().padStart(2,'0')}</div>`;
+    }
+    gHtml += '</div>';
+    document.getElementById('inspect-body').innerHTML = `
+      <div class="if">TYPE: <span style="color:${T_CSS[pty[i]]}">${T_NAMES[pty[i]]}</span></div>
+      <div class="if">ENERGY: <span>${(pen[i]*100).toFixed(1)}%</span></div>
+      <div class="if">AGE: <span>${pag[i]}</span></div>
+      <div class="if">POS: <span>${px[i].toFixed(3)}, ${py[i].toFixed(3)}</span></div>
+      <div class="if">SPEED: <span>${(gSpeed(i)*10000).toFixed(1)}</span></div>
+      <div class="if">RADIUS: <span>${(gRadius(i)*100).toFixed(2)}</span></div>
+      <div class="if">ATTACK: <span>${(gAttack(i)*100).toFixed(1)}%</span></div>
+      <div class="if">EFFICIENCY: <span>${(gEfficiency(i)*100).toFixed(1)}%</span></div>
+      <div class="if">REPRO @: <span>${(gReproThr(i)*100).toFixed(1)}%</span></div>
+      <div class="if">MUT RATE: <span>${(gMutRate(i)*1000).toFixed(2)}‰</span></div>
+      <div class="if">GENOME:${gHtml}</div>`;
+  } else if (selIdx >= 0) {
+    document.getElementById('inspect-body').innerHTML = '<div class="if" style="color:#600">Particle deceased</div>';
+  }
+
+  // Events
+  let evHtml = '';
+  for (let e = 0; e < Math.min(evLog.length, 25); e++) {
+    const ev = evLog[e];
+    evHtml += `<div class="ev-item ${ev.cls}">[${ev.t}] ${ev.msg}</div>`;
+  }
+  document.getElementById('ev-list').innerHTML = evHtml;
+
+  // Phylo mini-map
+  drawPhylo();
+}
+
+function drawPhylo() {
+  const pc = document.getElementById('phylo');
+  const ctx = pc.getContext('2d');
+  const W = pc.width, H = pc.height;
+  ctx.fillStyle = '#00050a';
+  ctx.fillRect(0, 0, W, H);
+
+  // Energy sources
+  for (let i = 0; i < eSrc.length; i++) {
+    const s = eSrc[i];
+    const grd = ctx.createRadialGradient(s.x*W, s.y*H, 0, s.x*W, s.y*H, s.r*W*0.5);
+    grd.addColorStop(0, `rgba(255,200,50,${s.str*0.25})`);
+    grd.addColorStop(1, 'rgba(255,200,50,0)');
+    ctx.beginPath();
+    ctx.arc(s.x*W, s.y*H, s.r*W*0.5, 0, Math.PI*2);
+    ctx.fillStyle = grd;
+    ctx.fill();
+  }
+
+  // Particles (sampled)
+  const step = Math.max(1, (aliveList.length / 600) | 0);
+  for (let ai = 0; ai < aliveList.length; ai += step) {
+    const i = aliveList[ai];
+    const [r,g,b] = T_COLOR[pty[i]];
+    ctx.fillStyle = `rgba(${(r*255)|0},${(g*255)|0},${(b*255)|0},${0.45 + pen[i]*0.55})`;
+    ctx.fillRect(px[i]*W - 0.5, py[i]*H - 0.5, 1.5, 1.5);
+  }
+
+  // Selected particle marker
+  if (selIdx >= 0 && pal[selIdx]) {
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px[selIdx]*W, py[selIdx]*H, 3, 0, Math.PI*2);
+    ctx.stroke();
+  }
+}
+
+// ============================================================
+// EVENTS LOG
+// ============================================================
+function addEv(type, msg, cls) {
+  evLog.unshift({ type, msg, cls, t: tick });
+  if (evLog.length > MAX_EVENTS) evLog.pop();
+}
+
+// ============================================================
+// CONTROLS
+// ============================================================
+document.addEventListener('keydown', e => {
+  switch (e.code) {
+    case 'Space':
+      e.preventDefault();
+      togglePause(); break;
+    case 'KeyR':
+      initUniverse(); break;
+    case 'KeyT':
+      cfg.trails = !cfg.trails; break;
+    case 'KeyF':
+      if (aliveList.length) { selIdx = aliveList[ri(aliveList.length)]; }
+      break;
+    case 'KeyS':
+      doScreenshot(); break;
+    case 'Equal': case 'NumpadAdd': {
+      const s = document.getElementById('sl-spd');
+      s.value = Math.min(4, +s.value + 1);
+      s.dispatchEvent(new Event('input')); break;
+    }
+    case 'Minus': case 'NumpadSubtract': {
+      const s = document.getElementById('sl-spd');
+      s.value = Math.max(0, +s.value - 1);
+      s.dispatchEvent(new Event('input')); break;
+    }
+  }
+});
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('paused').style.display = paused ? 'block' : 'none';
+  document.getElementById('btn-pause').textContent = paused ? 'RESUME [SPACE]' : 'PAUSE [SPACE]';
+}
+
+document.getElementById('sl-spd').addEventListener('input', e => {
+  cfg.speedMult = SPEEDS[+e.target.value];
+  document.getElementById('lbl-spd').textContent = SPEEDS[+e.target.value] + '×';
+});
+document.getElementById('sl-mut').addEventListener('input', e => {
+  cfg.mutBase = +e.target.value / 1000;
+  document.getElementById('lbl-mut').textContent = cfg.mutBase.toFixed(3);
+});
+document.getElementById('sl-flux').addEventListener('input', e => {
+  cfg.energyFlux = +e.target.value / 100;
+  document.getElementById('lbl-flux').textContent = cfg.energyFlux.toFixed(1) + '×';
+});
+document.getElementById('sl-cap').addEventListener('input', e => {
+  document.getElementById('lbl-cap').textContent = (+e.target.value).toLocaleString();
+});
+
+document.getElementById('btn-new').addEventListener('click', () => {
+  cfg.cap = +document.getElementById('sl-cap').value;
+  initUniverse();
+});
+document.getElementById('btn-pause').addEventListener('click', togglePause);
+document.getElementById('btn-seed').addEventListener('click', () => {
+  cfg.cap = +document.getElementById('sl-cap').value;
+  const sv = document.getElementById('seed-input').value.trim();
+  const s = sv ? parseInt(sv) || hashStr(sv) : Date.now();
+  initUniverse(s);
+});
+
+function hashStr(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return h >>> 0;
+}
+
+canvas.addEventListener('click', e => {
+  const mx = e.clientX / canvas.clientWidth;
+  const my = e.clientY / canvas.clientHeight;
+  let best = -1, bestD = 0.04 * 0.04;
+  for (let ai = 0; ai < aliveList.length; ai++) {
+    const i = aliveList[ai];
+    const d2 = tdist2(mx, my, px[i], py[i]);
+    if (d2 < bestD) { bestD = d2; best = i; }
+  }
+  selIdx = best;
+});
+
+function doScreenshot() {
+  // Re-render into a temporary canvas with preserveDrawingBuffer so we don't
+  // pay the memory cost full-time.
+  render();
+  canvas.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = `genesis_t${tick}.png`;
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'image/png');
+}
+
+// ============================================================
+// MAIN LOOP
+// ============================================================
+let lastT = 0;
+
+function loop(t) {
+  if (!paused) {
+    const steps = cfg.speedMult;
+    for (let s = 0; s < steps; s++) simStep();
+  }
+  render();
+  if (tick % 8 === 0) updateDash();
+  lastT = t;
+  requestAnimationFrame(loop);
+}
+
+// ============================================================
+// INIT
+// ============================================================
+function initUniverse(seed) {
+  seedRand(seed !== undefined ? seed : Date.now());
+  tick = 0; paused = false; totBirths = 0; totDeaths = 0; totMuts = 0;
+  selIdx = -1; evLog = [];
+
+  document.getElementById('paused').style.display = 'none';
+  document.getElementById('btn-pause').textContent = 'PAUSE [SPACE]';
+
+  MAX_P = cfg.cap + 3000;
+  allocParticles();
+  initHash();
+  initEnv();
+
+  // Render arrays sized to max
+  rPos = new Float32Array(MAX_P * 2);
+  rEn  = new Float32Array(MAX_P);
+  rTy  = new Float32Array(MAX_P);
+
+  // Balanced initial population — seed each type
+  const perType = Math.floor(cfg.cap / NTYPES);
+  for (let t = 0; t < NTYPES; t++) {
+    for (let n = 0; n < perType && freeList.length > 0; n++) {
+      const i = freeList.pop();
+      pal[i] = 1; pag[i] = 0;
+      px[i] = rand(); py[i] = rand();
+      pvx[i] = rf(-0.003, 0.003); pvy[i] = rf(-0.003, 0.003);
+      pen[i] = rf(0.4, 0.8);
+      pty[i] = t;
+      for (let g = 0; g < GENOME; g++) sg(i, g, ri(256));
+      sg(i, 2, 80 + ri(120));
+      sg(i, 3, 80 + ri(100));
+      sg(i, 4, 70 + ri(120));
+    }
+  }
+
+  addEv('evo', `Genesis — ${cfg.cap} particles × ${NTYPES} types`, 'evo');
+  updateDash();
+}
+
+initUniverse();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
