@@ -88,6 +88,7 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
 <body>
 
 <canvas id="c"></canvas>
+<canvas id="c2d" style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:2"></canvas>
 <div id="paused">PAUSED</div>
 
 
@@ -101,6 +102,9 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
   <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
   <div class="sr"><span>AVG ENERGY</span><span class="sv" id="s-eng">0.000</span></div>
   <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
+  <div class="sr"><span>BONDS</span><span class="sv" id="s-bonds">0</span></div>
+  <div class="sr"><span>ORGANISMS</span><span class="sv" id="s-orgs">0</span></div>
+  <div class="sr"><span>EPOCH</span><span class="sv" id="s-epoch" style="font-size:9px">PRIMORDIAL</span></div>
 </div>
 
 <!-- Species Panel -->
@@ -142,11 +146,21 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
     <label><span>CAPACITY</span><span id="lbl-cap">5000</span></label>
     <input type="range" id="sl-cap" min="500" max="10000" step="500" value="5000">
   </div>
+  <div class="sl-row" id="bg-sliders" style="display:none">
+    <h3 style="margin-top:8px">BIOGENESIS</h3>
+    <label><span>BOND AFFINITY</span><span id="lbl-baff">0.65</span></label>
+    <input type="range" id="sl-baff" min="30" max="90" step="5" value="65">
+    <label><span>BOND SPRING K</span><span id="lbl-bspring">0.15</span></label>
+    <input type="range" id="sl-bspring" min="5" max="50" step="5" value="15">
+    <label><span>FUSION PROB</span><span id="lbl-fprob">0.020</span></label>
+    <input type="range" id="sl-fprob" min="1" max="100" step="1" value="20">
+  </div>
   <div id="help">
     <span class="kw">SPACE</span> pause &nbsp;<span class="kw">R</span> new universe<br>
     <span class="kw">+</span>/<span class="kw">-</span> speed &nbsp;<span class="kw">T</span> trails<br>
     <span class="kw">F</span> follow random &nbsp;<span class="kw">S</span> screenshot<br>
-    <span class="kw">C</span> toggle chart &nbsp;&nbsp;Click to inspect
+    <span class="kw">C</span> toggle chart &nbsp;&nbsp;Click to inspect<br>
+    <span class="kw">B</span> bonds &nbsp;<span class="kw">O</span> organisms &nbsp;<span class="kw">E</span> epoch
   </div>
 </div>
 
@@ -204,6 +218,51 @@ let evLog = [];
 // Neighbor buffer — avoids per-particle allocation
 const N_BUF = new Int32Array(2048);
 let nBufCount = 0;
+
+// ============================================================
+// BIOGENESIS STATE
+// ============================================================
+const MAX_BONDS_ALLOC = 30000;
+let bondA, bondB, bondRest, bondActive;
+let activeBondCount = 0;
+let freeBondSlots = [];
+
+// Per-particle bond tracking (max 4 bonds per particle)
+let pBonds;   // Int32Array size MAX_P * 4
+let pBondN;   // Uint8Array size MAX_P
+
+// Compartments
+const MAX_COMPARTMENTS = 500;
+let compartments = [];
+let compartmentCount = 0;
+let totalOrganisms = 0;
+let pCompId;   // Int16Array(MAX_P)
+let pRole;     // Uint8Array(MAX_P)
+
+// Epoch flags
+let epochBonds = false, epochCompartments = false, epochTemplates = false, epochFusion = false;
+let epochBondTick = -1, epochCompTick = -1, epochTemplTick = -1, epochFusTick = -1;
+let maxEnergyEver = 0;
+let totalBonds = 0, totalOrganismReproductions = 0, totalFusions = 0;
+let stableTypeCount = 0;
+
+// Biogenesis config
+let bgCfg = {
+  bondAffinityThreshold: 0.65,
+  bondSpringK: 0.15,
+  bondEnergyCost: 0.05,
+  fusionProbability: 0.02,
+  speciesBarrier: 0.5,
+  compartmentMinRing: 6,
+  interiorShareRate: 0.06,
+  templateStabilityThreshold: 200,
+  metabolicAmp: 1.10
+};
+
+// Rendering flags
+let showBonds = true;
+let showOrganisms = true;
+let showEpochOverlay = true;
 
 // ============================================================
 // CHART STATE
@@ -372,6 +431,10 @@ function spawn(parent) {
 
 function kill(i) {
   if (!pal[i]) return;
+  if (pBondN) killBonds(i);
+  if (pCompId) pCompId[i] = -1;
+  if (pRole) pRole[i] = 0;
+  if (pBondN) pBondN[i] = 0;
   pal[i] = 0; pen[i] = 0;
   freeList.push(i);
   totDeaths++;
@@ -441,7 +504,7 @@ function simStep() {
     const senFrac = pag[i] > maxAge * 0.7
       ? 1 + ((pag[i] - maxAge * 0.7) / (maxAge * 0.3)) * 1.5
       : 1;
-    pen[i] -= DRAIN_BASE * flux * senFrac;
+    pen[i] -= DRAIN_BASE * flux * senFrac * (1 + bgCfg.bondEnergyCost * (pBondN ? pBondN[i] : 0));
 
     // Movement
     const spd = gSpeed(i) * spMult * 18;
@@ -652,7 +715,508 @@ function simStep() {
     addEv('evo', 'Mass emergence — population rescued', 'evo');
   }
 
+  // Biogenesis passes
+  bondPhysicsPass();
+  bondFormationPass();
+  if (tick % 10 === 0) compartmentDetectionPass();
+  compartmentUpkeepPass();
+  if (tick % 50 === 0) templateScanPass();
+  if (tick % 20 === 0) fusionCheckPass();
+  checkEpochs();
+
   tick++;
+}
+
+// ============================================================
+// BIOGENESIS — PHASE B1: BONDS
+// ============================================================
+function genomeSimilarity(i, j) {
+  let diff = 0;
+  for (let g = 0; g < GENOME; g++) diff += Math.abs(gg(i,g) - gg(j,g));
+  return 1.0 - diff / 2040.0;
+}
+
+function alreadyBonded(i, j) {
+  for (let b = 0; b < pBondN[i]; b++) {
+    const slot = pBonds[i*4+b];
+    if (slot >= 0 && (bondA[slot] === j || bondB[slot] === j)) return true;
+  }
+  return false;
+}
+
+function createBond(i, j, restLen) {
+  let slot;
+  if (freeBondSlots.length) {
+    slot = freeBondSlots.pop();
+  } else if (activeBondCount < MAX_BONDS_ALLOC) {
+    slot = activeBondCount++;
+  } else {
+    return;
+  }
+  bondActive[slot] = 1;
+  bondA[slot] = i; bondB[slot] = j; bondRest[slot] = restLen;
+  if (pBondN[i] < 4) pBonds[i*4 + pBondN[i]++] = slot;
+  if (pBondN[j] < 4) pBonds[j*4 + pBondN[j]++] = slot;
+  totalBonds++;
+  if (totalBonds === 1) { addEv('evo', 'First bond formed — CHEMICAL ERA begins', 'evo'); }
+}
+
+function removeBondRef(i, slot) {
+  for (let b = 0; b < pBondN[i]; b++) {
+    if (pBonds[i*4+b] === slot) {
+      pBonds[i*4+b] = pBonds[i*4 + pBondN[i]-1];
+      pBonds[i*4 + pBondN[i]-1] = -1;
+      pBondN[i]--;
+      return;
+    }
+  }
+}
+
+function breakBond(slot) {
+  if (!bondActive[slot]) return;
+  bondActive[slot] = 0;
+  const i = bondA[slot], j = bondB[slot];
+  removeBondRef(i, slot); removeBondRef(j, slot);
+  freeBondSlots.push(slot);
+  totalBonds = Math.max(0, totalBonds - 1);
+}
+
+function killBonds(i) {
+  const n = pBondN[i];
+  for (let b = n-1; b >= 0; b--) {
+    breakBond(pBonds[i*4+b]);
+  }
+  pBondN[i] = 0;
+}
+
+function bondFormationPass() {
+  if (!epochBonds) return;
+  for (let ai = 0; ai < aliveList.length; ai++) {
+    const i = aliveList[ai];
+    if (pBondN[i] >= 4 || pen[i] < 0.4) continue;
+    fillNeighbors(px[i], py[i], gRadius(i) * 0.25);
+    for (let ni = 0; ni < nBufCount; ni++) {
+      const j = N_BUF[ni];
+      if (j === i || !pal[j]) continue;
+      if (pBondN[j] >= 4) continue;
+      if (alreadyBonded(i, j)) continue;
+      const sim = genomeSimilarity(i, j);
+      if (sim < bgCfg.bondAffinityThreshold) continue;
+      const prob = 0.005 * (pen[i] + pen[j]);
+      if (rand() < prob) {
+        const d = Math.sqrt(tdist2(px[i], py[i], px[j], py[j]));
+        createBond(i, j, d);
+      }
+    }
+  }
+}
+
+function bondPhysicsPass() {
+  if (!epochBonds) return;
+  for (let b = 0; b < activeBondCount; b++) {
+    if (!bondActive[b]) continue;
+    const i = bondA[b], j = bondB[b];
+    if (!pal[i] || !pal[j]) { breakBond(b); continue; }
+
+    let dx = tdelta(px[j], px[i]);
+    let dy = tdelta(py[j], py[i]);
+    const d = Math.sqrt(dx*dx + dy*dy) + 0.0001;
+    const disp = d - bondRest[b];
+
+    if (d > bondRest[b] * 3.0) { breakBond(b); continue; }
+    if ((pen[i] < 0.05 || pen[j] < 0.05) && rand() < 0.1) { breakBond(b); continue; }
+
+    const force = disp * bgCfg.bondSpringK;
+    const fx = force * dx / d, fy = force * dy / d;
+    pvx[i] += fx * 0.5; pvy[i] += fy * 0.5;
+    pvx[j] -= fx * 0.5; pvy[j] -= fy * 0.5;
+
+    const delta = (pen[i] - pen[j]) * 0.02;
+    pen[i] -= delta; pen[j] += delta;
+  }
+}
+
+// ============================================================
+// BIOGENESIS — PHASE B2: COMPARTMENTS
+// ============================================================
+function pointInPolygon(ptx, pty2, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length-1; i < polygon.length; j = i++) {
+    const xi = polygon[i][0], yi = polygon[i][1];
+    const xj = polygon[j][0], yj = polygon[j][1];
+    if ((yi > pty2) !== (yj > pty2) && ptx < (xj-xi)*(pty2-yi)/(yj-yi)+xi) inside = !inside;
+  }
+  return inside;
+}
+
+function traceRing(start) {
+  const visited = new Set([start]);
+  const path = [start];
+  let current = start;
+  for (let step = 0; step < 30; step++) {
+    let found = false;
+    for (let b = 0; b < pBondN[current]; b++) {
+      const slot = pBonds[current*4+b];
+      if (slot < 0 || slot >= activeBondCount) continue;
+      const nb = bondA[slot] === current ? bondB[slot] : bondA[slot];
+      if (nb === start && path.length >= bgCfg.compartmentMinRing) return path;
+      if (!visited.has(nb) && pal[nb] && pty[nb] === pty[start]) {
+        visited.add(nb); path.push(nb); current = nb; found = true; break;
+      }
+    }
+    if (!found) return null;
+  }
+  return null;
+}
+
+function createCompartment(ring, interior, cx, cy) {
+  if (compartments.length >= MAX_COMPARTMENTS) return;
+  const id = totalOrganisms++;
+  const comp = {
+    id, alive: true, age: 0, generation: 0,
+    membraneIds: ring.slice(), interiorIds: interior.slice(),
+    templateChain: null, effectorChains: [], metabolicLoops: [],
+    cx, cy,
+    radius: Math.max(...ring.map(r => Math.sqrt(tdist2(px[r], py[r], cx, cy))), 0.01),
+    templateGenome: null
+  };
+  compartments.push(comp);
+  compartmentCount++;
+  ring.forEach(r => { pCompId[r] = id; pRole[r] |= 1; });
+  interior.forEach(r => { pCompId[r] = id; });
+  const permAvg = ring.reduce((s,r) => s + gg(r,2), 0) / ring.length / 255;
+  addEv('evo', `Compartment C${id} formed — ${ring.length} membrane, ${interior.length} interior, perm=${permAvg.toFixed(2)}`, 'evo');
+}
+
+function compartmentDetectionPass() {
+  if (!epochCompartments) return;
+  for (let ai = 0; ai < aliveList.length; ai++) {
+    const i = aliveList[ai];
+    if (pBondN[i] < 2 || pCompId[i] >= 0) continue;
+    const ring = traceRing(i);
+    if (!ring || ring.length < bgCfg.compartmentMinRing || ring.length > 30) continue;
+    const t0 = pty[ring[0]];
+    if (!ring.every(r => pty[r] === t0)) continue;
+
+    const polygon = ring.map(r => [px[r], py[r]]);
+    const cx = polygon.reduce((s,p) => s+p[0], 0) / polygon.length;
+    const cy = polygon.reduce((s,p) => s+p[1], 0) / polygon.length;
+
+    const interior = [];
+    fillNeighbors(cx, cy, 0.15);
+    for (let ni = 0; ni < nBufCount; ni++) {
+      const j = N_BUF[ni];
+      if (!pal[j] || ring.includes(j) || pCompId[j] >= 0) continue;
+      if (pointInPolygon(px[j], py[j], polygon)) interior.push(j);
+    }
+
+    if (interior.length >= 2) createCompartment(ring, interior, cx, cy);
+  }
+}
+
+function dissolveCompartment(ci, cause) {
+  const comp = compartments[ci];
+  comp.alive = false;
+  comp.membraneIds.forEach(r => { if (pal[r]) { pCompId[r] = -1; pRole[r] &= ~1; pen[r] *= 0.5; } });
+  comp.interiorIds.forEach(r => { if (pal[r]) { pCompId[r] = -1; pen[r] *= 0.5; } });
+  compartmentCount = Math.max(0, compartmentCount - 1);
+  addEv('evo', `Organism C${comp.id} dissolved — ${cause}`, 'evo');
+  compartments.splice(ci, 1);
+}
+
+function compartmentUpkeepPass() {
+  if (!epochCompartments) return;
+  for (let ci = compartments.length-1; ci >= 0; ci--) {
+    const comp = compartments[ci];
+    if (!comp.alive) continue;
+    comp.age++;
+
+    comp.membraneIds = comp.membraneIds.filter(r => pal[r]);
+    comp.interiorIds = comp.interiorIds.filter(r => pal[r]);
+
+    if (comp.membraneIds.length < 4) {
+      dissolveCompartment(ci, 'membrane breach');
+      continue;
+    }
+
+    comp.cx = comp.membraneIds.reduce((s,r) => s+px[r], 0) / comp.membraneIds.length;
+    comp.cy = comp.membraneIds.reduce((s,r) => s+py[r], 0) / comp.membraneIds.length;
+
+    const all = comp.membraneIds.concat(comp.interiorIds);
+    if (all.length > 1) {
+      for (let a = 0; a < all.length-1; a++) {
+        const ia = all[a], ib = all[a+1];
+        if (!pal[ia] || !pal[ib]) continue;
+        const delta = (pen[ia] - pen[ib]) * bgCfg.interiorShareRate;
+        pen[ia] -= delta; pen[ib] += delta;
+      }
+    }
+
+    if (epochTemplates && comp.templateChain && comp.age > 200) {
+      const totalEn = all.reduce((s,r) => pal[r] ? s+pen[r] : s, 0);
+      const threshold = 0.6 * comp.membraneIds.length;
+      if (totalEn > threshold) {
+        compartmentReproduce(comp);
+      }
+    }
+
+    for (const loop of comp.metabolicLoops) {
+      const alive = loop.filter(r => pal[r]);
+      if (alive.length < 3) continue;
+      const effAvg = alive.reduce((s,r) => s+(255-gg(r,5)), 0) / alive.length / 255;
+      for (let li = 0; li < alive.length; li++) {
+        const cur = alive[li], nxt = alive[(li+1)%alive.length];
+        const transfer = pen[cur] * 0.03;
+        pen[cur] -= transfer;
+        pen[nxt] = Math.min(1, pen[nxt] + transfer * (1 + 0.1 * effAvg));
+      }
+    }
+  }
+}
+
+// ============================================================
+// BIOGENESIS — PHASE B3: TEMPLATES
+// ============================================================
+function traceChain(start, comp) {
+  const memberSet = new Set(comp.interiorIds);
+  const visited = new Set([start]);
+  const chain = [start];
+  let current = start;
+  for (let step = 0; step < 20; step++) {
+    let found = false;
+    for (let b = 0; b < pBondN[current]; b++) {
+      const slot = pBonds[current*4+b];
+      if (slot < 0 || slot >= activeBondCount) continue;
+      const nb = bondA[slot] === current ? bondB[slot] : bondA[slot];
+      if (memberSet.has(nb) && !visited.has(nb) && pal[nb]) {
+        visited.add(nb); chain.push(nb); current = nb; found = true; break;
+      }
+    }
+    if (!found) break;
+  }
+  return chain.length >= 3 ? chain : null;
+}
+
+function templateScanPass() {
+  if (!epochTemplates) return;
+  for (const comp of compartments) {
+    if (!comp.alive || comp.templateChain) continue;
+    let bestChain = null, bestStability = 0;
+    for (const start of comp.interiorIds) {
+      if (!pal[start]) continue;
+      const chain = traceChain(start, comp);
+      if (!chain || chain.length < 3) continue;
+      const stability = chain.reduce((s,r) => s + (255 - gg(r,7)), 0) / chain.length;
+      if (stability > bgCfg.templateStabilityThreshold && stability > bestStability) {
+        bestStability = stability; bestChain = chain;
+      }
+    }
+    if (bestChain) {
+      comp.templateChain = bestChain;
+      comp.templateGenome = new Uint8Array(GENOME);
+      for (let g = 0; g < GENOME; g++) {
+        comp.templateGenome[g] = Math.round(bestChain.reduce((s,r) => s+gg(r,g), 0) / bestChain.length);
+      }
+      bestChain.forEach(r => { pRole[r] |= 2; });
+      addEv('evo', `Template chain detected in C${comp.id} — ${bestChain.length} particles, stability ${bestStability.toFixed(0)}`, 'evo');
+    }
+  }
+}
+
+function compartmentReproduce(comp) {
+  if (!freeList.length || freeList.length < 8) return;
+
+  const all = comp.membraneIds.concat(comp.interiorIds).filter(r => pal[r]);
+  const reproCost = 0.45;
+  all.forEach(r => { pen[r] *= (1-reproCost); });
+
+  const angle = rand() * Math.PI * 2;
+  const childDist = comp.radius * 2.5;
+  const childCx = wrap(comp.cx + Math.cos(angle) * childDist);
+  const childCy = wrap(comp.cy + Math.sin(angle) * childDist);
+
+  const mCount = Math.min(comp.membraneIds.length, 8);
+  const childMembrane = [];
+  for (let m = 0; m < mCount; m++) {
+    const a = (m / mCount) * Math.PI * 2;
+    const r = comp.radius * 0.8;
+    if (!freeList.length) break;
+    const ci = freeList.pop();
+    pal[ci] = 1; pag[ci] = 0; pBondN[ci] = 0;
+    px[ci] = wrap(childCx + Math.cos(a) * r);
+    py[ci] = wrap(childCy + Math.sin(a) * r);
+    pvx[ci] = rf(-0.002,0.002); pvy[ci] = rf(-0.002,0.002);
+    pty[ci] = pty[comp.membraneIds[0]];
+    pen[ci] = 0.5;
+    const mr = cfg.mutBase + 0.01;
+    for (let g = 0; g < GENOME; g++) {
+      let v = comp.templateGenome[g];
+      if (rand() < mr) v = (v + (rand()<0.5?1:-1) + 256) % 256;
+      sg(ci, g, v);
+    }
+    pCompId[ci] = -1; pRole[ci] = 0;
+    childMembrane.push(ci);
+    totBirths++;
+  }
+
+  for (let m = 0; m < childMembrane.length; m++) {
+    const a2 = childMembrane[m], b2 = childMembrane[(m+1)%childMembrane.length];
+    const d = Math.sqrt(tdist2(px[a2], py[a2], px[b2], py[b2]));
+    createBond(a2, b2, d);
+  }
+
+  const childInterior = [];
+  for (let ii = 0; ii < 2 && freeList.length; ii++) {
+    const ci = freeList.pop();
+    pal[ci] = 1; pag[ci] = 0; pBondN[ci] = 0;
+    px[ci] = wrap(childCx + rf(-comp.radius*0.3, comp.radius*0.3));
+    py[ci] = wrap(childCy + rf(-comp.radius*0.3, comp.radius*0.3));
+    pvx[ci] = rf(-0.001,0.001); pvy[ci] = rf(-0.001,0.001);
+    pty[ci] = ri(NTYPES);
+    pen[ci] = 0.4;
+    for (let g = 0; g < GENOME; g++) {
+      const v = comp.templateGenome ? (comp.templateGenome[g] + ri(60) - 30 + 256) % 256 : ri(256);
+      sg(ci, g, v);
+    }
+    pCompId[ci] = -1; pRole[ci] = 0;
+    childInterior.push(ci);
+    totBirths++;
+  }
+
+  if (childMembrane.length >= bgCfg.compartmentMinRing) {
+    const polygon2 = childMembrane.map(r => [px[r], py[r]]);
+    createCompartment(childMembrane, childInterior.filter(r => pointInPolygon(px[r], py[r], polygon2)), childCx, childCy);
+    if (compartments.length > 0) {
+      const child = compartments[compartments.length-1];
+      child.generation = comp.generation + 1;
+      totalOrganismReproductions++;
+      if (totalOrganismReproductions === 1) addEv('evo', `FIRST organism-level reproduction: C${comp.id} → C${child.id}`, 'evo');
+      else addEv('evo', `C${comp.id} reproduced → C${child.id} (gen ${child.generation})`, 'evo');
+    }
+  }
+}
+
+// ============================================================
+// BIOGENESIS — PHASE B4: FUSION
+// ============================================================
+function membraneCompatibility(A, B) {
+  if (!A.membraneIds.length || !B.membraneIds.length) return 0;
+  const avgA = new Array(GENOME).fill(0);
+  const avgB = new Array(GENOME).fill(0);
+  A.membraneIds.forEach(r => { for(let g=0;g<GENOME;g++) avgA[g]+=gg(r,g); });
+  B.membraneIds.forEach(r => { for(let g=0;g<GENOME;g++) avgB[g]+=gg(r,g); });
+  const nA = A.membraneIds.length, nB = B.membraneIds.length;
+  let diff = 0;
+  for(let g=0;g<GENOME;g++) diff += Math.abs(avgA[g]/nA - avgB[g]/nB);
+  return 1.0 - diff / 2040.0;
+}
+
+function inititateFusion(A, B) {
+  const allMembrane = [...A.membraneIds.filter(r=>pal[r]), ...B.membraneIds.filter(r=>pal[r])];
+  const allInterior = [...A.interiorIds.filter(r=>pal[r]), ...B.interiorIds.filter(r=>pal[r])];
+
+  const newCx = (A.cx + B.cx) / 2, newCy = (A.cy + B.cy) / 2;
+
+  let newTemplate = null;
+  if (A.templateGenome && B.templateGenome) {
+    newTemplate = new Uint8Array(GENOME);
+    for (let g=0; g<GENOME; g++) newTemplate[g] = rand() < 0.5 ? A.templateGenome[g] : B.templateGenome[g];
+  } else if (A.templateGenome) newTemplate = new Uint8Array(A.templateGenome);
+  else if (B.templateGenome) newTemplate = new Uint8Array(B.templateGenome);
+
+  const totalEn = allMembrane.concat(allInterior).reduce((s,r)=>s+pen[r],0) * 0.85;
+  const eachEn = totalEn / Math.max(1, allMembrane.length + allInterior.length);
+  allMembrane.concat(allInterior).forEach(r => { pen[r] = eachEn; });
+
+  A.membraneIds.forEach(r => { pCompId[r] = -1; pRole[r] &= ~1; });
+  A.interiorIds.forEach(r => { pCompId[r] = -1; });
+  B.membraneIds.forEach(r => { pCompId[r] = -1; pRole[r] &= ~1; });
+  B.interiorIds.forEach(r => { pCompId[r] = -1; });
+  A.alive = false; B.alive = false;
+  compartmentCount = Math.max(0, compartmentCount - 2);
+
+  // Remove both parents (splice higher index first)
+  const idxA = compartments.indexOf(A), idxB = compartments.indexOf(B);
+  const hi = Math.max(idxA, idxB), lo = Math.min(idxA, idxB);
+  if (hi >= 0) compartments.splice(hi, 1);
+  if (lo >= 0) compartments.splice(lo, 1);
+
+  const polygon3 = allMembrane.map(r => [px[r], py[r]]);
+  const filteredInterior = allInterior.filter(r => pointInPolygon(px[r], py[r], polygon3));
+  createCompartment(allMembrane, filteredInterior, newCx, newCy);
+  if (compartments.length > 0) {
+    const newComp = compartments[compartments.length-1];
+    newComp.generation = Math.max(A.generation, B.generation) + 1;
+    newComp.templateGenome = newTemplate;
+  }
+}
+
+function fusionCheckPass() {
+  if (!epochFusion) return;
+  for (let ai = 0; ai < compartments.length-1; ai++) {
+    const A = compartments[ai];
+    if (!A.alive || A.age < 100) continue;
+    for (let bi = ai+1; bi < compartments.length; bi++) {
+      const B = compartments[bi];
+      if (!B.alive || B.age < 100) continue;
+
+      const dx = tdelta(B.cx, A.cx), dy2 = tdelta(B.cy, A.cy);
+      const dist = Math.sqrt(dx*dx + dy2*dy2);
+      if (dist > A.radius + B.radius + 0.02) continue;
+
+      const compat = membraneCompatibility(A, B);
+      if (compat < bgCfg.speciesBarrier) continue;
+
+      const aEnThresh = 0.5 * A.membraneIds.length;
+      const bEnThresh = 0.5 * B.membraneIds.length;
+      const aEn = A.membraneIds.concat(A.interiorIds).filter(r=>pal[r]).reduce((s,r)=>s+pen[r],0);
+      const bEn = B.membraneIds.concat(B.interiorIds).filter(r=>pal[r]).reduce((s,r)=>s+pen[r],0);
+      if (aEn < aEnThresh || bEn < bEnThresh) continue;
+
+      if (rand() < bgCfg.fusionProbability) {
+        inititateFusion(A, B);
+        totalFusions++;
+        if (totalFusions === 1) addEv('evo', `FIRST FUSION — organisms C${A.id}+C${B.id} merged`, 'evo');
+        break;
+      }
+    }
+  }
+}
+
+// ============================================================
+// BIOGENESIS — EPOCH SYSTEM
+// ============================================================
+function checkEpochs() {
+  if (pen && aliveList.length) {
+    const maxEn = aliveList.reduce((m, i) => Math.max(m, pen[i]), 0);
+    if (maxEn > maxEnergyEver) maxEnergyEver = maxEn;
+  }
+
+  const typeCounts = new Array(NTYPES).fill(0);
+  aliveList.forEach(i => typeCounts[pty[i]]++);
+  stableTypeCount = typeCounts.filter(c => c > 50).length;
+
+  if (!epochBonds && tick > 500 && maxEnergyEver > 0.7 && stableTypeCount >= 2) {
+    epochBonds = true; epochBondTick = tick;
+    addEv('evo', '═══ EPOCH: CHEMICAL BONDING BEGINS ═══', 'evo');
+    addEv('evo', 'Particles can now form persistent bonds.', 'evo');
+    document.getElementById('bg-sliders').style.display = '';
+  }
+  if (!epochCompartments && epochBonds && tick > epochBondTick + 500 && totalBonds >= 10) {
+    epochCompartments = true; epochCompTick = tick;
+    addEv('evo', '═══ EPOCH: COMPARTMENTALIZATION BEGINS ═══', 'evo');
+    addEv('evo', "Bonded rings can now form compartments. The age of organisms begins.", 'evo');
+  }
+  if (!epochTemplates && epochCompartments && tick > epochCompTick + 300 && compartmentCount >= 1) {
+    epochTemplates = true; epochTemplTick = tick;
+    addEv('evo', '═══ EPOCH: HEREDITY BEGINS ═══', 'evo');
+    addEv('evo', "Stable chains inside organisms can now govern reproduction.", 'evo');
+  }
+  if (!epochFusion && epochTemplates && tick > epochTemplTick + 500 && totalOrganismReproductions >= 1) {
+    epochFusion = true; epochFusTick = tick;
+    addEv('evo', '═══ EPOCH: RECOMBINATION BEGINS ═══', 'evo');
+    addEv('evo', "Compatible organisms can now merge genomes. Evolution accelerates.", 'evo');
+  }
 }
 
 // ============================================================
@@ -822,6 +1386,82 @@ function render() {
 }
 
 // ============================================================
+// 2D OVERLAY CANVAS (bonds + compartments)
+// ============================================================
+const c2d = document.getElementById('c2d');
+const ctx2d = c2d.getContext('2d');
+
+function resizeC2d() {
+  c2d.width = window.innerWidth;
+  c2d.height = window.innerHeight;
+}
+resizeC2d();
+window.addEventListener('resize', resizeC2d);
+
+function renderOverlay() {
+  const W = c2d.width, H = c2d.height;
+  ctx2d.clearRect(0, 0, W, H);
+
+  // Epoch name overlay
+  if (showEpochOverlay && epochBonds) {
+    const epochNames = ['','CHEMICAL BONDING','COMPARTMENTALIZATION','HEREDITY','RECOMBINATION'];
+    const epochIdx = epochFusion ? 4 : epochTemplates ? 3 : epochCompartments ? 2 : epochBonds ? 1 : 0;
+    ctx2d.save();
+    ctx2d.font = '9px Courier New';
+    ctx2d.fillStyle = 'rgba(0,200,180,0.35)';
+    ctx2d.textAlign = 'center';
+    ctx2d.fillText('EPOCH: ' + epochNames[epochIdx], W/2, 18);
+    ctx2d.restore();
+  }
+
+  // Bond rendering
+  if (showBonds && epochBonds) {
+    ctx2d.save();
+    ctx2d.lineWidth = 1;
+    for (let b = 0; b < activeBondCount; b++) {
+      if (!bondActive[b]) continue;
+      const i = bondA[b], j = bondB[b];
+      if (!pal[i] || !pal[j]) continue;
+      const x1 = px[i]*W, y1 = py[i]*H;
+      const x2 = px[j]*W, y2 = py[j]*H;
+      const [r,g,bv] = T_COLOR[pty[i]];
+      const strain = Math.sqrt(tdist2(px[i],py[i],px[j],py[j])) / Math.max(bondRest[b],0.001);
+      if (strain > 2) ctx2d.strokeStyle = 'rgba(255,50,50,0.5)';
+      else ctx2d.strokeStyle = `rgba(${(r*255)|0},${(g*255)|0},${(bv*255)|0},0.4)`;
+      ctx2d.beginPath(); ctx2d.moveTo(x1,y1); ctx2d.lineTo(x2,y2); ctx2d.stroke();
+    }
+    ctx2d.restore();
+  }
+
+  // Compartment rendering
+  if (showOrganisms && epochCompartments && compartments.length) {
+    ctx2d.save();
+    for (const comp of compartments) {
+      if (!comp.alive || comp.membraneIds.length < 3) continue;
+      const aliveMemb = comp.membraneIds.filter(m=>pal[m]);
+      if (aliveMemb.length < 3) continue;
+      const [r,g,bv] = T_COLOR[pty[aliveMemb[0]]];
+      const pts = aliveMemb.map(m=>[px[m]*W, py[m]*H]);
+      ctx2d.beginPath();
+      ctx2d.moveTo(pts[0][0], pts[0][1]);
+      for (let p=1; p<pts.length; p++) ctx2d.lineTo(pts[p][0], pts[p][1]);
+      ctx2d.closePath();
+      ctx2d.fillStyle = `rgba(${(r*255)|0},${(g*255)|0},${(bv*255)|0},0.12)`;
+      ctx2d.fill();
+      ctx2d.lineWidth = 2;
+      ctx2d.strokeStyle = `rgba(${(r*255)|0},${(g*255)|0},${(bv*255)|0},0.7)`;
+      ctx2d.stroke();
+      // Label organism
+      ctx2d.font = '8px Courier New';
+      ctx2d.fillStyle = `rgba(${(r*255)|0},${(g*255)|0},${(bv*255)|0},0.8)`;
+      ctx2d.textAlign = 'center';
+      ctx2d.fillText(`C${comp.id}`, comp.cx*W, comp.cy*H);
+    }
+    ctx2d.restore();
+  }
+}
+
+// ============================================================
 // DASHBOARD
 // ============================================================
 let frameCount = 0, lastFpsT = performance.now(), fps = 0;
@@ -840,6 +1480,11 @@ function updateDash() {
   document.getElementById('s-deaths').textContent = totDeaths.toLocaleString();
   document.getElementById('s-muts').textContent   = totMuts.toLocaleString();
   document.getElementById('s-fps').textContent    = fps;
+  document.getElementById('s-bonds').textContent = totalBonds.toLocaleString();
+  document.getElementById('s-orgs').textContent  = compartmentCount.toLocaleString();
+  const epochNames2 = ['PRIMORDIAL SOUP','CHEMICAL BONDING','COMPARTMENTALIZATION','HEREDITY','RECOMBINATION'];
+  const epochIdx2 = epochFusion ? 4 : epochTemplates ? 3 : epochCompartments ? 2 : epochBonds ? 1 : 0;
+  document.getElementById('s-epoch').textContent = epochNames2[epochIdx2];
 
   let sumE = 0;
   for (let ai = 0; ai < aliveList.length; ai++) sumE += pen[aliveList[ai]];
@@ -864,25 +1509,44 @@ function updateDash() {
   // Inspector
   if (selIdx >= 0 && pal[selIdx]) {
     const i = selIdx;
-    let gHtml = '<div class="g-row">';
-    for (let g = 0; g < GENOME; g++) {
-      const v = gg(i, g);
-      const hue = (v / 255 * 120) | 0;
-      gHtml += `<div class="g-byte" style="color:hsl(${hue},80%,60%)">${v.toString(16).toUpperCase().padStart(2,'0')}</div>`;
+    // Check if in a compartment
+    const compId = pCompId ? pCompId[i] : -1;
+    const comp = compId >= 0 ? compartments.find(c => c.id === compId && c.alive) : null;
+    if (comp) {
+      const all = comp.membraneIds.concat(comp.interiorIds).filter(r=>pal[r]);
+      const totalEn = all.reduce((s,r)=>s+pen[r],0);
+      const permAvg = comp.membraneIds.filter(r=>pal[r]).reduce((s,r)=>s+gg(r,2),0) / Math.max(1,comp.membraneIds.filter(r=>pal[r]).length) / 255;
+      const permLabel = permAvg < 0.3 ? 'SEALED' : permAvg < 0.7 ? 'SELECTIVE' : 'OPEN';
+      document.getElementById('inspect-body').innerHTML = `
+        <div class="if">ORGANISM C${comp.id} · GEN ${comp.generation} · AGE ${comp.age}</div>
+        <div class="if">Membrane: <span>${comp.membraneIds.filter(r=>pal[r]).length}</span> · Interior: <span>${comp.interiorIds.filter(r=>pal[r]).length}</span></div>
+        <div class="if">Permeability: <span>${permAvg.toFixed(2)} (${permLabel})</span></div>
+        <div class="if">Total energy: <span>${totalEn.toFixed(2)}</span></div>
+        <div class="if">Template: <span>${comp.templateChain ? 'YES ('+comp.templateChain.length+' particles)' : 'NO'}</span></div>
+        <div class="if">Metabolic loops: <span>${comp.metabolicLoops.length}</span></div>
+        <div class="if">Bonds on particle: <span>${pBondN[i]}</span></div>`;
+    } else {
+      let gHtml = '<div class="g-row">';
+      for (let g = 0; g < GENOME; g++) {
+        const v = gg(i, g);
+        const hue = (v / 255 * 120) | 0;
+        gHtml += `<div class="g-byte" style="color:hsl(${hue},80%,60%)">${v.toString(16).toUpperCase().padStart(2,'0')}</div>`;
+      }
+      gHtml += '</div>';
+      document.getElementById('inspect-body').innerHTML = `
+        <div class="if">TYPE: <span style="color:${T_CSS[pty[i]]}">${T_NAMES[pty[i]]}</span></div>
+        <div class="if">ENERGY: <span>${(pen[i]*100).toFixed(1)}%</span></div>
+        <div class="if">AGE: <span>${pag[i]}</span></div>
+        <div class="if">POS: <span>${px[i].toFixed(3)}, ${py[i].toFixed(3)}</span></div>
+        <div class="if">SPEED: <span>${(gSpeed(i)*10000).toFixed(1)}</span></div>
+        <div class="if">RADIUS: <span>${(gRadius(i)*100).toFixed(2)}</span></div>
+        <div class="if">ATTACK: <span>${(gAttack(i)*100).toFixed(1)}%</span></div>
+        <div class="if">EFFICIENCY: <span>${(gEfficiency(i)*100).toFixed(1)}%</span></div>
+        <div class="if">REPRO @: <span>${(gReproThr(i)*100).toFixed(1)}%</span></div>
+        <div class="if">MUT RATE: <span>${(gMutRate(i)*1000).toFixed(2)}‰</span></div>
+        <div class="if">BONDS: <span>${pBondN ? pBondN[i] : 0}</span></div>
+        <div class="if">GENOME:${gHtml}</div>`;
     }
-    gHtml += '</div>';
-    document.getElementById('inspect-body').innerHTML = `
-      <div class="if">TYPE: <span style="color:${T_CSS[pty[i]]}">${T_NAMES[pty[i]]}</span></div>
-      <div class="if">ENERGY: <span>${(pen[i]*100).toFixed(1)}%</span></div>
-      <div class="if">AGE: <span>${pag[i]}</span></div>
-      <div class="if">POS: <span>${px[i].toFixed(3)}, ${py[i].toFixed(3)}</span></div>
-      <div class="if">SPEED: <span>${(gSpeed(i)*10000).toFixed(1)}</span></div>
-      <div class="if">RADIUS: <span>${(gRadius(i)*100).toFixed(2)}</span></div>
-      <div class="if">ATTACK: <span>${(gAttack(i)*100).toFixed(1)}%</span></div>
-      <div class="if">EFFICIENCY: <span>${(gEfficiency(i)*100).toFixed(1)}%</span></div>
-      <div class="if">REPRO @: <span>${(gReproThr(i)*100).toFixed(1)}%</span></div>
-      <div class="if">MUT RATE: <span>${(gMutRate(i)*1000).toFixed(2)}‰</span></div>
-      <div class="if">GENOME:${gHtml}</div>`;
   } else if (selIdx >= 0) {
     document.getElementById('inspect-body').innerHTML = '<div class="if" style="color:#600">Particle deceased</div>';
   }
@@ -1012,6 +1676,12 @@ document.addEventListener('keydown', e => {
       doScreenshot(); break;
     case 'KeyC':
       openChart(); break;
+    case 'KeyB':
+      showBonds = !showBonds; break;
+    case 'KeyO':
+      showOrganisms = !showOrganisms; break;
+    case 'KeyE':
+      showEpochOverlay = !showEpochOverlay; break;
     case 'Equal': case 'NumpadAdd': {
       const s = document.getElementById('sl-spd');
       s.value = Math.min(4, +s.value + 1);
@@ -1045,6 +1715,18 @@ document.getElementById('sl-flux').addEventListener('input', e => {
 });
 document.getElementById('sl-cap').addEventListener('input', e => {
   document.getElementById('lbl-cap').textContent = (+e.target.value).toLocaleString();
+});
+document.getElementById('sl-baff').addEventListener('input', e => {
+  bgCfg.bondAffinityThreshold = +e.target.value / 100;
+  document.getElementById('lbl-baff').textContent = bgCfg.bondAffinityThreshold.toFixed(2);
+});
+document.getElementById('sl-bspring').addEventListener('input', e => {
+  bgCfg.bondSpringK = +e.target.value / 100;
+  document.getElementById('lbl-bspring').textContent = bgCfg.bondSpringK.toFixed(2);
+});
+document.getElementById('sl-fprob').addEventListener('input', e => {
+  bgCfg.fusionProbability = +e.target.value / 1000;
+  document.getElementById('lbl-fprob').textContent = bgCfg.fusionProbability.toFixed(3);
 });
 
 document.getElementById('btn-new').addEventListener('click', () => {
@@ -1104,6 +1786,7 @@ function loop(t) {
     for (let s = 0; s < steps; s++) simStep();
   }
   render();
+  renderOverlay();
   // Time-based dashboard update (fixes freeze when speedMult is a multiple of 8)
   if (t - lastDashT >= 100) { updateDash(); lastDashT = t; }
   // Stagnation detection — trigger extinction pulse if no births/deaths for ~8 seconds
@@ -1165,6 +1848,28 @@ function initUniverse(seed) {
   rPos = new Float32Array(MAX_P * 2);
   rEn  = new Float32Array(MAX_P);
   rTy  = new Float32Array(MAX_P);
+
+  // Biogenesis arrays
+  pBonds = new Int32Array(MAX_P * 4).fill(-1);
+  pBondN = new Uint8Array(MAX_P);
+  pCompId = new Int16Array(MAX_P).fill(-1);
+  pRole = new Uint8Array(MAX_P);
+  bondA = new Int16Array(MAX_BONDS_ALLOC);
+  bondB = new Int16Array(MAX_BONDS_ALLOC);
+  bondRest = new Float32Array(MAX_BONDS_ALLOC);
+  bondActive = new Uint8Array(MAX_BONDS_ALLOC);
+  freeBondSlots = [];
+  activeBondCount = 0;
+  compartments = [];
+  compartmentCount = 0;
+  totalBonds = 0;
+  totalOrganisms = 0;
+  totalOrganismReproductions = 0;
+  totalFusions = 0;
+  epochBonds = false; epochCompartments = false; epochTemplates = false; epochFusion = false;
+  epochBondTick = -1; epochCompTick = -1; epochTemplTick = -1; epochFusTick = -1;
+  maxEnergyEver = 0;
+  document.getElementById('bg-sliders').style.display = 'none';
 
   // Seeded diversity: 60% Primordial, ~6% each of types 1-5, ~5% each of 6-7
   // Pre-populates the food chain so no single type can dominate before others exist
