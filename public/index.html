@@ -6,18 +6,61 @@
 <title>Freehold Genesis Engine</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
-body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; color: #0f0; }
-canvas#c { display: block; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; }
+body {
+  background: #000;
+  overflow: hidden;
+  font-family: 'Courier New', monospace;
+  color: #0f0;
+  display: flex;
+  height: 100vh;
+}
 
+/* ── Sidebars ─────────────────────────────────── */
+#left-bar {
+  width: 232px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: rgba(0,8,0,0.97);
+  border-right: 1px solid #0a0;
+  z-index: 10;
+}
+#right-bar {
+  width: 222px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: rgba(0,8,0,0.97);
+  border-left: 1px solid #0a0;
+  z-index: 10;
+}
+
+/* ── Simulation viewport ───────────────────────── */
+#sim-wrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  border-left: 1px solid #060;
+  border-right: 1px solid #060;
+}
+canvas#c   { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+canvas#c2d { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; z-index: 2; pointer-events: none; }
+
+/* ── Panels (static in sidebars) ─────────────── */
 .panel {
-  position: fixed;
-  background: rgba(0, 12, 0, 0.88);
-  border: 1px solid #0a0;
-  border-radius: 3px;
-  padding: 9px 11px;
+  background: transparent;
+  padding: 0;
   font-size: 11px;
-  backdrop-filter: blur(6px);
   user-select: none;
+  flex-shrink: 0;
 }
 .panel h3 {
   color: #0e0;
@@ -28,12 +71,6 @@ canvas#c { display: block; position: fixed; top: 0; left: 0; width: 100vw; heigh
   border-bottom: 1px solid #040;
   padding-bottom: 4px;
 }
-#p-status  { top: 10px; left: 10px; width: 176px; }
-#p-species { top: 10px; right: 10px; width: 208px; }
-#p-phylo   { top: 230px; right: 10px; width: 208px; }
-#p-controls{ bottom: 10px; right: 10px; width: 208px; }
-#p-events  { bottom: 10px; left: 10px; width: 276px; max-height: 190px; }
-#p-inspect { bottom: 210px; left: 10px; width: 220px; }
 
 .sr { display: flex; justify-content: space-between; margin: 3px 0; color: #0b0; font-size: 10px; }
 .sv { color: #0f0; font-weight: bold; }
@@ -50,14 +87,12 @@ canvas#c { display: block; position: fixed; top: 0; left: 0; width: 100vw; heigh
 .ev-item.death    { border-color: #900; color: #a00; }
 .ev-item.mutation { border-color: #880; color: #aa0; }
 .ev-item.evo      { border-color: #088; color: #0aa; }
-#ev-list { overflow: hidden; max-height: 130px; }
-
+#ev-list { overflow-y: auto; max-height: 200px; }
 .if { font-size: 10px; color: #0b0; margin: 2px 0; }
 .if span { color: #0f0; }
 .g-row { display: flex; gap: 2px; margin: 5px 0; flex-wrap: wrap; }
 .g-byte { width: 22px; height: 18px; background: #010; border: 1px solid #040; border-radius: 2px;
   display: flex; align-items: center; justify-content: center; font-size: 8px; }
-
 button {
   background: #010; color: #0e0; border: 1px solid #060;
   padding: 5px 0; font-family: 'Courier New', monospace;
@@ -65,19 +100,15 @@ button {
   letter-spacing: 1px; transition: background 0.15s, border-color 0.15s;
 }
 button:hover { background: #020; border-color: #0f0; color: #0f0; }
-
 .sl-row { margin: 5px 0; }
 .sl-row label { display: flex; justify-content: space-between; font-size: 9px; color: #080; margin-bottom: 2px; }
 input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: pointer; }
-
 .kw { display: inline-block; background: #010; border: 1px solid #040; border-radius: 2px;
   padding: 0 3px; font-size: 8px; color: #060; }
 #help { font-size: 8px; color: #040; margin-top: 6px; line-height: 1.7; }
-
-#paused { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
-  font-size: 52px; color: rgba(0,255,0,0.25); letter-spacing: 10px;
-  pointer-events: none; display: none; }
-
+#paused { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  font-size: 48px; color: rgba(0,255,0,0.25); letter-spacing: 8px;
+  pointer-events: none; display: none; z-index: 5; }
 #seed-row { display: flex; gap: 4px; margin: 3px 0; }
 #seed-input {
   flex: 1; background: #010; color: #0f0; border: 1px solid #060;
@@ -87,93 +118,97 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
 </head>
 <body>
 
-<canvas id="c"></canvas>
-<canvas id="c2d" style="position:fixed;top:0;left:0;width:100vw;height:100vh;pointer-events:none;z-index:2"></canvas>
-<div id="paused">PAUSED</div>
-
-
-<!-- Universe Status -->
-<div class="panel" id="p-status">
-  <h3>Universe Status</h3>
-  <div class="sr"><span>TICK</span><span class="sv" id="s-tick">0</span></div>
-  <div class="sr"><span>ALIVE</span><span class="sv" id="s-alive">0</span></div>
-  <div class="sr"><span>BIRTHS</span><span class="sv" id="s-births">0</span></div>
-  <div class="sr"><span>DEATHS</span><span class="sv" id="s-deaths">0</span></div>
-  <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
-  <div class="sr"><span>AVG ENERGY</span><span class="sv" id="s-eng">0.000</span></div>
-  <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
-  <div class="sr"><span>BONDS</span><span class="sv" id="s-bonds">0</span></div>
-  <div class="sr"><span>ORGANISMS</span><span class="sv" id="s-orgs">0</span></div>
-  <div class="sr"><span>EPOCH</span><span class="sv" id="s-epoch" style="font-size:9px">PRIMORDIAL</span></div>
-</div>
-
-<!-- Species Panel -->
-<div class="panel" id="p-species">
-  <h3>Species</h3>
-  <div id="sp-list"></div>
-</div>
-
-<!-- Phylogenetic Mini-map -->
-<div class="panel" id="p-phylo">
-  <h3>Lineage Map</h3>
-  <canvas id="phylo" width="186" height="110"></canvas>
-</div>
-
-<!-- Controls -->
-<div class="panel" id="p-controls">
-  <h3>Controls</h3>
-  <button id="btn-new">NEW UNIVERSE</button>
-  <button id="btn-pause">PAUSE [SPACE]</button>
-  <button id="btn-chart">CHART [C]</button>
-  <button id="btn-export">EXPORT DATA</button>
-  <div id="seed-row">
-    <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
-    <button style="width:auto;padding:5px 8px" id="btn-seed">GO</button>
+<!-- LEFT SIDEBAR: status / inspector / events -->
+<div id="left-bar">
+  <div class="panel" id="p-status">
+    <h3>Universe Status</h3>
+    <div class="sr"><span>TICK</span><span class="sv" id="s-tick">0</span></div>
+    <div class="sr"><span>ALIVE</span><span class="sv" id="s-alive">0</span></div>
+    <div class="sr"><span>BIRTHS</span><span class="sv" id="s-births">0</span></div>
+    <div class="sr"><span>DEATHS</span><span class="sv" id="s-deaths">0</span></div>
+    <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
+    <div class="sr"><span>AVG ENERGY</span><span class="sv" id="s-eng">0.000</span></div>
+    <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
+    <div class="sr"><span>BONDS</span><span class="sv" id="s-bonds">0</span></div>
+    <div class="sr"><span>ORGANISMS</span><span class="sv" id="s-orgs">0</span></div>
+    <div class="sr"><span>EPOCH</span><span class="sv" id="s-epoch" style="font-size:9px">PRIMORDIAL</span></div>
   </div>
-  <div class="sl-row">
-    <label><span>SPEED</span><span id="lbl-spd">1×</span></label>
-    <input type="range" id="sl-spd" min="0" max="4" step="1" value="0">
+  <div class="panel" id="p-inspect">
+    <h3>Inspector</h3>
+    <div id="inspect-body"><div class="if" style="color:#040">Click a particle to inspect</div></div>
   </div>
-  <div class="sl-row">
-    <label><span>MUTATION</span><span id="lbl-mut">0.010</span></label>
-    <input type="range" id="sl-mut" min="1" max="200" step="1" value="10">
-  </div>
-  <div class="sl-row">
-    <label><span>ENERGY FLUX</span><span id="lbl-flux">1.0×</span></label>
-    <input type="range" id="sl-flux" min="10" max="300" step="5" value="100">
-  </div>
-  <div class="sl-row">
-    <label><span>CAPACITY</span><span id="lbl-cap">5000</span></label>
-    <input type="range" id="sl-cap" min="500" max="10000" step="500" value="5000">
-  </div>
-  <div class="sl-row" id="bg-sliders" style="display:none">
-    <h3 style="margin-top:8px">BIOGENESIS</h3>
-    <label><span>BOND AFFINITY</span><span id="lbl-baff">0.65</span></label>
-    <input type="range" id="sl-baff" min="30" max="90" step="5" value="65">
-    <label><span>BOND SPRING K</span><span id="lbl-bspring">0.15</span></label>
-    <input type="range" id="sl-bspring" min="5" max="50" step="5" value="15">
-    <label><span>FUSION PROB</span><span id="lbl-fprob">0.020</span></label>
-    <input type="range" id="sl-fprob" min="1" max="100" step="1" value="20">
-  </div>
-  <div id="help">
-    <span class="kw">SPACE</span> pause &nbsp;<span class="kw">R</span> new universe<br>
-    <span class="kw">+</span>/<span class="kw">-</span> speed &nbsp;<span class="kw">T</span> trails<br>
-    <span class="kw">F</span> follow random &nbsp;<span class="kw">S</span> screenshot<br>
-    <span class="kw">C</span> toggle chart &nbsp;&nbsp;Click to inspect<br>
-    <span class="kw">B</span> bonds &nbsp;<span class="kw">O</span> organisms &nbsp;<span class="kw">E</span> epoch
+  <div class="panel" id="p-events">
+    <h3>Evolutionary Events</h3>
+    <div id="ev-list"></div>
   </div>
 </div>
 
-<!-- Particle Inspector -->
-<div class="panel" id="p-inspect">
-  <h3>Inspector</h3>
-  <div id="inspect-body"><div class="if" style="color:#040">Click a particle to inspect</div></div>
+<!-- SIMULATION VIEWPORT -->
+<div id="sim-wrap">
+  <canvas id="c"></canvas>
+  <canvas id="c2d"></canvas>
+  <div id="paused">PAUSED</div>
 </div>
 
-<!-- Evolutionary Events -->
-<div class="panel" id="p-events">
-  <h3>Evolutionary Events</h3>
-  <div id="ev-list"></div>
+<!-- RIGHT SIDEBAR: species / phylo / controls -->
+<div id="right-bar">
+  <div class="panel" id="p-species">
+    <h3>Species</h3>
+    <div id="sp-list"></div>
+  </div>
+  <div class="panel" id="p-phylo">
+    <h3>Lineage Map</h3>
+    <canvas id="phylo" width="200" height="110"></canvas>
+  </div>
+  <div class="panel" id="p-controls">
+    <h3>Controls</h3>
+    <button id="btn-new">NEW UNIVERSE</button>
+    <button id="btn-pause">PAUSE [SPACE]</button>
+    <button id="btn-chart">CHART [C]</button>
+    <button id="btn-export">EXPORT DATA</button>
+    <div id="seed-row">
+      <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
+      <button style="width:auto;padding:5px 8px" id="btn-seed">GO</button>
+    </div>
+    <div class="sl-row">
+      <label><span>SPEED</span><span id="lbl-spd">1×</span></label>
+      <input type="range" id="sl-spd" min="0" max="4" step="1" value="0">
+    </div>
+    <div class="sl-row">
+      <label><span>MUTATION</span><span id="lbl-mut">0.010</span></label>
+      <input type="range" id="sl-mut" min="1" max="200" step="1" value="10">
+    </div>
+    <div class="sl-row">
+      <label><span>ENERGY FLUX</span><span id="lbl-flux">1.0×</span></label>
+      <input type="range" id="sl-flux" min="10" max="300" step="5" value="100">
+    </div>
+    <div class="sl-row">
+      <label><span>CAPACITY</span><span id="lbl-cap">5000</span></label>
+      <input type="range" id="sl-cap" min="500" max="10000" step="500" value="5000">
+    </div>
+    <div id="bg-sliders" style="display:none">
+      <h3 style="margin-top:8px;margin-bottom:5px;font-size:9px;letter-spacing:2px;color:#0e0;border-bottom:1px solid #040;padding-bottom:3px">BIOGENESIS</h3>
+      <div class="sl-row">
+        <label><span>BOND AFFINITY</span><span id="lbl-baff">0.65</span></label>
+        <input type="range" id="sl-baff" min="30" max="90" step="5" value="65">
+      </div>
+      <div class="sl-row">
+        <label><span>BOND SPRING K</span><span id="lbl-bspring">0.15</span></label>
+        <input type="range" id="sl-bspring" min="5" max="50" step="5" value="15">
+      </div>
+      <div class="sl-row">
+        <label><span>FUSION PROB</span><span id="lbl-fprob">0.020</span></label>
+        <input type="range" id="sl-fprob" min="1" max="100" step="1" value="20">
+      </div>
+    </div>
+    <div id="help">
+      <span class="kw">SPACE</span> pause &nbsp;<span class="kw">R</span> new<br>
+      <span class="kw">+/-</span> speed &nbsp;<span class="kw">T</span> trails<br>
+      <span class="kw">F</span> follow &nbsp;<span class="kw">S</span> screenshot<br>
+      <span class="kw">C</span> chart &nbsp;<span class="kw">B</span> bonds<br>
+      <span class="kw">O</span> organisms &nbsp;<span class="kw">E</span> epoch
+    </div>
+  </div>
 </div>
 
 <script>
@@ -910,6 +945,14 @@ function compartmentDetectionPass() {
       if (pointInPolygon(px[j], py[j], polygon)) interior.push(j);
     }
 
+    // Reject rings that span more than 8% of the canvas (cross-wrap false positives)
+    let ringArea = 0;
+    for (let ri2 = 0, rj = polygon.length-1; ri2 < polygon.length; rj=ri2++) {
+      ringArea += polygon[rj][0] * polygon[ri2][1];
+      ringArea -= polygon[ri2][0] * polygon[rj][1];
+    }
+    if (Math.abs(ringArea) / 2 > 0.08) continue;
+
     if (interior.length >= 2) createCompartment(ring, interior, cx, cy);
   }
 }
@@ -1230,9 +1273,10 @@ const gl = canvas.getContext('webgl', {
 });
 if (!gl) { alert('WebGL not supported'); }
 
+const simWrap = document.getElementById('sim-wrap');
 function resize() {
-  canvas.width  = window.innerWidth;
-  canvas.height = window.innerHeight;
+  canvas.width  = simWrap.clientWidth;
+  canvas.height = simWrap.clientHeight;
   if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
 }
 resize();
@@ -1392,8 +1436,8 @@ const c2d = document.getElementById('c2d');
 const ctx2d = c2d.getContext('2d');
 
 function resizeC2d() {
-  c2d.width = window.innerWidth;
-  c2d.height = window.innerHeight;
+  c2d.width  = simWrap.clientWidth;
+  c2d.height = simWrap.clientHeight;
 }
 resizeC2d();
 window.addEventListener('resize', resizeC2d);
@@ -1424,6 +1468,8 @@ function renderOverlay() {
       if (!pal[i] || !pal[j]) continue;
       const x1 = px[i]*W, y1 = py[i]*H;
       const x2 = px[j]*W, y2 = py[j]*H;
+      // Skip bonds that visually cross the canvas edge (toroidal wrap artifact)
+      if (Math.abs(x2-x1) > W*0.4 || Math.abs(y2-y1) > H*0.4) continue;
       const [r,g,bv] = T_COLOR[pty[i]];
       const strain = Math.sqrt(tdist2(px[i],py[i],px[j],py[j])) / Math.max(bondRest[b],0.001);
       if (strain > 2) ctx2d.strokeStyle = 'rgba(255,50,50,0.5)';
