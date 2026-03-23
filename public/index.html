@@ -451,7 +451,7 @@ function simStep() {
       if (d2 < r2) {
         const ratio = 1 - Math.sqrt(d2) / s.r;
         const gain = ENERGY_GAIN * s.str * gEfficiency(i) * ratio * flux;
-        pen[i] = Math.min(1, pen[i] + gain * (pty[i] === 1 ? 1.5 : 1));
+        pen[i] = Math.min(1, pen[i] + gain * (pty[i] === 1 ? 4.0 : 1));
       }
     }
 
@@ -492,19 +492,20 @@ function simStep() {
 
       const tj = pty[j];
 
-      // Predator attacks all non-predators
+      // Predator attacks all non-predators; bonus damage vs Parasites
       if (ti === 2 && tj !== 2) {
         const atk = gAttack(i) * 0.00045;
-        pen[i] = Math.min(1, pen[i] + atk);
-        pen[j] -= atk * 1.6;
+        const bonus = tj === 7 ? 1.8 : 1.0; // Predators counter Parasites
+        pen[i] = Math.min(1, pen[i] + atk * bonus);
+        pen[j] -= atk * 1.6 * bonus;
       }
       // Herbivore eats phototrophs
       if (ti === 3 && tj === 1) {
         pen[i] = Math.min(1, pen[i] + 0.00035);
         pen[j] -= 0.00035;
       }
-      // Parasite drains
-      if (ti === 7) {
+      // Parasite drains — cannot parasitize Predators (immune) or other Parasites
+      if (ti === 7 && tj !== 2 && tj !== 7) {
         const drain = 0.00020;
         pen[i] = Math.min(1, pen[i] + drain);
         pen[j] -= drain;
