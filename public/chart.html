@@ -108,7 +108,7 @@ button:hover { background: #020; border-color: #0f0; color: #0f0; }
 'use strict';
 
 const SPECIES = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
-const COLORS  = ['#888','#1e1','#e22','#36f','#d72','#1ee','#ee1','#b1f'];
+const COLORS  = ['#aaa','#4f4','#f55','#77f','#fa0','#0ff','#ff0','#d4f'];
 const MAX_SAMPLES = 2000;
 
 let history = [];
@@ -205,8 +205,8 @@ function render() {
 
   // Per-species lines (thinner, behind total)
   for (let ti = 0; ti < SPECIES.length; ti++) {
-    ctx.strokeStyle = COLORS[ti] + 'aa';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = COLORS[ti];
+    ctx.lineWidth = 2;
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const x = sx(i);

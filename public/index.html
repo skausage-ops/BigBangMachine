@@ -176,6 +176,9 @@ const OBS_N  = 12;             // obstacles
 const MAX_EVENTS = 60;
 const DRAIN_BASE = 0.000035;
 const ENERGY_GAIN = 0.00055;
+// Max lifespan in sim-frames per type — creates generational turnover & GoL-like waves
+// [Primordial, Phototroph, Predator, Herbivore, Decomposer, Symbiont, Catalyst, Parasite]
+const T_MAX_AGE = [420, 360, 300, 340, 480, 320, 260, 240];
 const SPEEDS = [1, 2, 4, 8, 16];
 
 const T_NAMES  = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
@@ -324,12 +327,12 @@ function spawn(parent) {
 
   if (parent >= 0 && pal[parent]) {
     // Inherit from parent
-    px[i]  = wrap(px[parent]  + rf(-0.008, 0.008));
-    py[i]  = wrap(py[parent]  + rf(-0.008, 0.008));
+    px[i]  = wrap(px[parent]  + rf(-0.005, 0.005));   // tighter cluster for spatial coherence
+    py[i]  = wrap(py[parent]  + rf(-0.005, 0.005));
     pvx[i] = pvx[parent] * 0.5 + rf(-0.002, 0.002);
     pvy[i] = pvy[parent] * 0.5 + rf(-0.002, 0.002);
     pen[i] = pen[parent] * 0.42;
-    pen[parent] *= 0.52;
+    pen[parent] *= 0.46;   // was 0.52 — costlier reproduction, parent must re-earn energy
     pty[i] = pty[parent];
 
     const mr = gMutRate(parent) + cfg.mutBase;
@@ -413,7 +416,7 @@ function tickEnv() {
 // ============================================================
 // SIMULATION UPDATE
 // ============================================================
-const REPRO_INTERVAL = 28;
+const REPRO_INTERVAL = 14;   // was 28 — twice as many reproduction checks per lifetime
 let toKill = [], toRepro = [];
 
 function simStep() {
@@ -430,8 +433,15 @@ function simStep() {
     const i = aliveList[idx];
     pag[i]++;
 
-    // Drain
-    pen[i] -= DRAIN_BASE * flux;
+    // Old age — generational death regardless of energy
+    const maxAge = T_MAX_AGE[pty[i]];
+    if (pag[i] >= maxAge) { toKill.push(i); continue; }
+
+    // Senescence: drain accelerates in final 30% of life (1× → 2.5× multiplier)
+    const senFrac = pag[i] > maxAge * 0.7
+      ? 1 + ((pag[i] - maxAge * 0.7) / (maxAge * 0.3)) * 1.5
+      : 1;
+    pen[i] -= DRAIN_BASE * flux * senFrac;
 
     // Movement
     const spd = gSpeed(i) * spMult * 18;
