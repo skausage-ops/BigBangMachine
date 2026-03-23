@@ -90,11 +90,6 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
 <canvas id="c"></canvas>
 <div id="paused">PAUSED</div>
 
-<!-- Population Chart Overlay -->
-<div id="p-chart" style="display:none; position:fixed; bottom:0; left:0; right:0;
-  background:rgba(0,8,0,0.93); border-top:1px solid #0a0; padding:6px 10px 4px;">
-  <canvas id="chart-canvas" height="190" style="width:100%;display:block;"></canvas>
-</div>
 
 <!-- Universe Status -->
 <div class="panel" id="p-status">
@@ -126,6 +121,7 @@ input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: point
   <button id="btn-new">NEW UNIVERSE</button>
   <button id="btn-pause">PAUSE [SPACE]</button>
   <button id="btn-chart">CHART [C]</button>
+  <button id="btn-export">EXPORT DATA</button>
   <div id="seed-row">
     <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
     <button style="width:auto;padding:5px 8px" id="btn-seed">GO</button>
@@ -209,6 +205,7 @@ let nBufCount = 0;
 // ============================================================
 // CHART STATE
 // ============================================================
+const genesisBroadcast = new BroadcastChannel('genesis-metrics');
 const CHART_CAP = 300;
 let chartTickBuf  = new Float32Array(CHART_CAP);
 let chartAliveBuf = new Float32Array(CHART_CAP);
@@ -216,7 +213,6 @@ let chartBRateBuf = new Float32Array(CHART_CAP);
 let chartDRateBuf = new Float32Array(CHART_CAP);
 let chartSpecBuf  = Array.from({length: NTYPES}, () => new Float32Array(CHART_CAP));
 let chartPtr = 0, chartLen = 0;
-let chartVisible = false;
 let lastChartSampleT = 0, lastDashT = 0;
 let prevChartBirths = 0, prevChartDeaths = 0;
 
@@ -849,116 +845,40 @@ function addEv(type, msg, cls) {
 }
 
 // ============================================================
-// CHART RENDERING
+// CHART WINDOW + EXPORT
 // ============================================================
-function renderChart() {
-  const cvs = document.getElementById('chart-canvas');
-  const W = window.innerWidth - 20;
-  cvs.width = W;
-  const H = cvs.height;
-  const ctx = cvs.getContext('2d');
-  ctx.clearRect(0, 0, W, H);
-
-  if (chartLen < 2) {
-    ctx.fillStyle = '#040';
-    ctx.font = '11px Courier New';
-    ctx.fillText('Collecting data…', 10, H / 2);
-    return;
-  }
-
-  const popH  = Math.floor(H * 0.58);  // population chart height
-  const rateH = H - popH - 4;           // rate bar height
-  const rateY = popH + 4;
-
-  // Draw gridlines
-  ctx.strokeStyle = '#020';
-  ctx.lineWidth = 1;
-  for (let g = 0; g <= 4; g++) {
-    const y = Math.round(popH * (1 - g / 4)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-  }
-
-  // Y-axis labels
-  const maxPop = cfg.cap;
-  ctx.fillStyle = '#040';
-  ctx.font = '9px Courier New';
-  for (let g = 0; g <= 4; g++) {
-    const y = Math.round(popH * (1 - g / 4));
-    ctx.fillText(Math.round(maxPop * g / 4).toLocaleString(), 2, y - 2);
-  }
-
-  // Helper: get sample at logical index i (oldest=0, newest=chartLen-1)
-  function getSample(arr, i) {
-    const rawIdx = (chartPtr - chartLen + i + CHART_CAP) % CHART_CAP;
-    return arr[rawIdx];
-  }
-
-  // Draw per-species lines
-  const T_CSS_ALPHA = ['#8888', '#1e18', '#e228', '#36f8', '#d728', '#1ee8', '#ee18', '#b1f8'];
-  for (let ti = 0; ti < NTYPES; ti++) {
-    ctx.strokeStyle = T_CSS_ALPHA[ti];
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (let i = 0; i < chartLen; i++) {
-      const x = (i / (chartLen - 1)) * W;
-      const v = getSample(chartSpecBuf[ti], i);
-      const y = popH * (1 - v / maxPop);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
-  // Draw total population line (white, on top)
-  ctx.strokeStyle = 'rgba(200,255,200,0.9)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (let i = 0; i < chartLen; i++) {
-    const x = (i / (chartLen - 1)) * W;
-    const v = getSample(chartAliveBuf, i);
-    const y = popH * (1 - v / maxPop);
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-
-  // Legend row
-  ctx.font = '9px Courier New';
-  let lx = 4;
-  ctx.fillStyle = 'rgba(200,255,200,0.9)'; ctx.fillText('● TOTAL', lx, popH - 4); lx += 54;
-  for (let ti = 0; ti < NTYPES; ti++) {
-    ctx.fillStyle = T_CSS[ti];
-    ctx.fillText('● ' + T_NAMES[ti].slice(0,5), lx, popH - 4);
-    lx += 52;
-    if (lx > W - 60) break;
-  }
-
-  // Birth / Death rate bars
-  let maxRate = 1;
-  for (let i = 0; i < chartLen; i++) {
-    maxRate = Math.max(maxRate, getSample(chartBRateBuf, i), getSample(chartDRateBuf, i));
-  }
-  const barW = Math.max(1, W / chartLen - 1);
-  for (let i = 0; i < chartLen; i++) {
-    const x = (i / (chartLen - 1)) * W;
-    const births = getSample(chartBRateBuf, i);
-    const deaths = getSample(chartDRateBuf, i);
-    const bh = (births / maxRate) * rateH;
-    const dh = (deaths / maxRate) * rateH;
-    ctx.fillStyle = 'rgba(0,180,0,0.7)';
-    ctx.fillRect(x, rateY + rateH - bh, barW, bh);
-    ctx.fillStyle = 'rgba(180,0,0,0.7)';
-    ctx.fillRect(x + barW, rateY + rateH - dh, barW, dh);
-  }
-  ctx.fillStyle = '#040';
-  ctx.fillText('BIRTHS', 4, rateY + 10);
-  ctx.fillStyle = '#800';
-  ctx.fillText('DEATHS', 50, rateY + 10);
+function openChart() {
+  window.open('/chart.html', 'genesis-chart',
+    'width=1200,height=700,resizable=yes,menubar=no,toolbar=no,scrollbars=no');
 }
 
-function toggleChart() {
-  chartVisible = !chartVisible;
-  document.getElementById('p-chart').style.display = chartVisible ? 'block' : 'none';
-  document.getElementById('btn-chart').textContent = chartVisible ? 'HIDE CHART [C]' : 'CHART [C]';
-  if (chartVisible) renderChart();
+function exportData() {
+  if (!chartLen) { return; }
+  const SPECIES = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
+  const samples = [];
+  for (let i = 0; i < chartLen; i++) {
+    const rawIdx = (chartPtr - chartLen + i + CHART_CAP) % CHART_CAP;
+    const sp = [];
+    for (let ti = 0; ti < NTYPES; ti++) sp.push(chartSpecBuf[ti][rawIdx]);
+    samples.push({
+      tick:    chartTickBuf[rawIdx],
+      alive:   chartAliveBuf[rawIdx],
+      births:  chartBRateBuf[rawIdx],
+      deaths:  chartDRateBuf[rawIdx],
+      species: sp
+    });
+  }
+  const payload = {
+    meta: { exportedAt: new Date().toISOString(), sampleIntervalMs: 500,
+            totalSamples: chartLen, species: SPECIES },
+    samples
+  };
+  const ts = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `genesis-${ts}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 // ============================================================
@@ -979,7 +899,7 @@ document.addEventListener('keydown', e => {
     case 'KeyS':
       doScreenshot(); break;
     case 'KeyC':
-      toggleChart(); break;
+      openChart(); break;
     case 'Equal': case 'NumpadAdd': {
       const s = document.getElementById('sl-spd');
       s.value = Math.min(4, +s.value + 1);
@@ -1020,7 +940,8 @@ document.getElementById('btn-new').addEventListener('click', () => {
   initUniverse();
 });
 document.getElementById('btn-pause').addEventListener('click', togglePause);
-document.getElementById('btn-chart').addEventListener('click', toggleChart);
+document.getElementById('btn-chart').addEventListener('click', openChart);
+document.getElementById('btn-export').addEventListener('click', exportData);
 document.getElementById('btn-seed').addEventListener('click', () => {
   cfg.cap = +document.getElementById('sl-cap').value;
   const sv = document.getElementById('seed-input').value.trim();
@@ -1088,7 +1009,14 @@ function loop(t) {
     chartPtr = (chartPtr + 1) % CHART_CAP;
     if (chartLen < CHART_CAP) chartLen++;
     lastChartSampleT = t;
-    if (chartVisible) renderChart();
+    genesisBroadcast.postMessage({
+      type: 'snapshot',
+      tick, alive: aliveCount,
+      births: db, deaths: dd,
+      species: sc,
+      cap: cfg.cap,
+      ts: Date.now()
+    });
   }
   lastT = t;
   requestAnimationFrame(loop);
@@ -1132,6 +1060,7 @@ function initUniverse(seed) {
   // Reset chart state
   chartPtr = 0; chartLen = 0;
   prevChartBirths = 0; prevChartDeaths = 0; lastChartSampleT = 0;
+  genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
 
   addEv('evo', `Genesis — ${cfg.cap} Primordials seeded. Evolution begins.`, 'evo');
   updateDash();

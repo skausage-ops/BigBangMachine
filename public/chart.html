@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Genesis Engine — Population Metrics</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  color: #0f0;
+  font-family: 'Courier New', monospace;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: rgba(0,12,0,0.95);
+  border-bottom: 1px solid #0a0;
+  flex-shrink: 0;
+}
+#toolbar h1 {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #0e0;
+  text-transform: uppercase;
+  flex: 1;
+}
+button {
+  background: #010;
+  color: #0e0;
+  border: 1px solid #060;
+  padding: 4px 10px;
+  font-family: 'Courier New', monospace;
+  font-size: 10px;
+  cursor: pointer;
+  letter-spacing: 1px;
+  transition: background 0.15s, border-color 0.15s;
+}
+button:hover { background: #020; border-color: #0f0; color: #0f0; }
+
+#chart-area {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+#chart-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#statusbar {
+  padding: 4px 12px;
+  background: rgba(0,8,0,0.95);
+  border-top: 1px solid #030;
+  font-size: 9px;
+  color: #060;
+  flex-shrink: 0;
+  display: flex;
+  gap: 20px;
+}
+#statusbar span { color: #0a0; }
+
+#waiting {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 13px;
+  color: #040;
+  letter-spacing: 2px;
+  text-align: center;
+  line-height: 2;
+}
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <h1>Freehold Genesis Engine — Population Metrics</h1>
+  <button id="btn-json">EXPORT JSON</button>
+  <button id="btn-csv">EXPORT CSV</button>
+  <button id="btn-clear">CLEAR</button>
+</div>
+
+<div id="chart-area">
+  <canvas id="chart-canvas"></canvas>
+  <div id="waiting">Waiting for simulation data…<br><span style="font-size:10px;color:#030">Open the Genesis Engine and let it run</span></div>
+</div>
+
+<div id="statusbar">
+  <div>TICK <span id="st-tick">—</span></div>
+  <div>ALIVE <span id="st-alive">—</span></div>
+  <div>BIRTHS <span id="st-births">—</span></div>
+  <div>DEATHS <span id="st-deaths">—</span></div>
+  <div>SAMPLES <span id="st-samples">0</span></div>
+  <div>INTERVAL <span>500ms</span></div>
+</div>
+
+<script>
+'use strict';
+
+const SPECIES = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
+const COLORS  = ['#888','#1e1','#e22','#36f','#d72','#1ee','#ee1','#b1f'];
+const MAX_SAMPLES = 2000;
+
+let history = [];
+let totalBirths = 0;
+let totalDeaths = 0;
+
+// ── BroadcastChannel listener ────────────────────────────────────────────────
+const bc = new BroadcastChannel('genesis-metrics');
+
+bc.onmessage = (e) => {
+  const msg = e.data;
+  if (msg.type === 'reset') {
+    history = [];
+    totalBirths = 0;
+    totalDeaths = 0;
+    document.getElementById('waiting').style.display = 'block';
+    render();
+    updateStatus();
+    return;
+  }
+  if (msg.type !== 'snapshot') return;
+
+  totalBirths += msg.births;
+  totalDeaths += msg.deaths;
+
+  history.push({
+    tick:    msg.tick,
+    alive:   msg.alive,
+    births:  msg.births,
+    deaths:  msg.deaths,
+    species: msg.species.slice(),
+    cap:     msg.cap,
+    ts:      msg.ts
+  });
+
+  if (history.length > MAX_SAMPLES) history.shift();
+
+  document.getElementById('waiting').style.display = 'none';
+  updateStatus();
+  render();
+};
+
+// ── Status bar ───────────────────────────────────────────────────────────────
+function updateStatus() {
+  if (!history.length) return;
+  const last = history[history.length - 1];
+  document.getElementById('st-tick').textContent   = last.tick.toLocaleString();
+  document.getElementById('st-alive').textContent  = last.alive.toLocaleString();
+  document.getElementById('st-births').textContent = totalBirths.toLocaleString();
+  document.getElementById('st-deaths').textContent = totalDeaths.toLocaleString();
+  document.getElementById('st-samples').textContent = history.length.toLocaleString();
+}
+
+// ── Chart rendering ──────────────────────────────────────────────────────────
+const canvas = document.getElementById('chart-canvas');
+const ctx = canvas.getContext('2d');
+
+function render() {
+  const area = document.getElementById('chart-area');
+  const W = area.clientWidth;
+  const H = area.clientHeight;
+  canvas.width  = W;
+  canvas.height = H;
+
+  ctx.clearRect(0, 0, W, H);
+
+  if (history.length < 2) return;
+
+  const n = history.length;
+  const popH  = Math.floor(H * 0.62);
+  const rateY = popH + 6;
+  const rateH = H - popH - 6;
+
+  // Max alive ever seen (for Y scale)
+  let maxAlive = 1;
+  for (const s of history) maxAlive = Math.max(maxAlive, s.alive, s.cap || 0);
+
+  // Gridlines + Y labels
+  ctx.strokeStyle = '#0a0a0a';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#034';
+  ctx.font = '9px Courier New';
+  const gridSteps = 5;
+  for (let g = 0; g <= gridSteps; g++) {
+    const y = Math.round(popH * (1 - g / gridSteps)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(W, y); ctx.stroke();
+    const label = Math.round(maxAlive * g / gridSteps).toLocaleString();
+    ctx.fillText(label, 2, y + 3);
+  }
+
+  // Helper: map sample index to x coord
+  function sx(i) { return 40 + (i / (n - 1)) * (W - 40); }
+  function py(v)  { return popH * (1 - v / maxAlive); }
+
+  // Per-species lines (thinner, behind total)
+  for (let ti = 0; ti < SPECIES.length; ti++) {
+    ctx.strokeStyle = COLORS[ti] + 'aa';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = sx(i);
+      const y = py(history[i].species[ti] || 0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Total alive (white, on top)
+  ctx.strokeStyle = 'rgba(210,255,210,0.95)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = sx(i);
+    const y = py(history[i].alive);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Legend
+  ctx.font = '9px Courier New';
+  let lx = 42;
+  const legendY = popH - 6;
+  ctx.fillStyle = 'rgba(210,255,210,0.9)';
+  ctx.fillText('● TOTAL', lx, legendY); lx += 58;
+  for (let ti = 0; ti < SPECIES.length; ti++) {
+    if (lx > W - 70) break;
+    ctx.fillStyle = COLORS[ti];
+    ctx.fillText('● ' + SPECIES[ti].slice(0, 5), lx, legendY);
+    lx += 56;
+  }
+
+  // Birth / Death rate bars
+  let maxRate = 1;
+  for (const s of history) maxRate = Math.max(maxRate, s.births, s.deaths);
+
+  const barW = Math.max(1, (W - 40) / n * 0.45);
+  for (let i = 0; i < n; i++) {
+    const x = sx(i);
+    const bh = (history[i].births / maxRate) * rateH;
+    const dh = (history[i].deaths  / maxRate) * rateH;
+    ctx.fillStyle = 'rgba(0,200,0,0.75)';
+    ctx.fillRect(x - barW, rateY + rateH - bh, barW, bh);
+    ctx.fillStyle = 'rgba(200,0,0,0.75)';
+    ctx.fillRect(x, rateY + rateH - dh, barW, dh);
+  }
+
+  // Rate legend
+  ctx.font = '9px Courier New';
+  ctx.fillStyle = 'rgba(0,200,0,0.9)';  ctx.fillText('▌ BIRTHS', 42, rateY + 12);
+  ctx.fillStyle = 'rgba(200,0,0,0.9)';  ctx.fillText('▌ DEATHS', 100, rateY + 12);
+
+  // X-axis tick labels (show tick numbers at regular intervals)
+  ctx.fillStyle = '#050';
+  ctx.font = '8px Courier New';
+  const xStep = Math.max(1, Math.floor(n / 8));
+  for (let i = 0; i < n; i += xStep) {
+    const x = sx(i);
+    ctx.fillText(history[i].tick.toLocaleString(), x - 10, H - 2);
+  }
+}
+
+// Redraw on window resize
+window.addEventListener('resize', render);
+
+// ── Export helpers ───────────────────────────────────────────────────────────
+function timestamp() {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+document.getElementById('btn-json').addEventListener('click', () => {
+  if (!history.length) { alert('No data yet.'); return; }
+  const payload = {
+    meta: {
+      exportedAt:      new Date().toISOString(),
+      sampleIntervalMs: 500,
+      totalSamples:    history.length,
+      species:         SPECIES
+    },
+    samples: history.map(s => ({
+      tick:    s.tick,
+      alive:   s.alive,
+      births:  s.births,
+      deaths:  s.deaths,
+      species: s.species
+    }))
+  };
+  downloadBlob(JSON.stringify(payload, null, 2),
+    `genesis-${timestamp()}.json`, 'application/json');
+});
+
+document.getElementById('btn-csv').addEventListener('click', () => {
+  if (!history.length) { alert('No data yet.'); return; }
+  const header = ['tick','alive','births','deaths', ...SPECIES].join(',');
+  const rows   = history.map(s =>
+    [s.tick, s.alive, s.births, s.deaths, ...s.species].join(',')
+  );
+  downloadBlob([header, ...rows].join('\n'),
+    `genesis-${timestamp()}.csv`, 'text/csv');
+});
+
+document.getElementById('btn-clear').addEventListener('click', () => {
+  history = [];
+  totalBirths = 0;
+  totalDeaths = 0;
+  document.getElementById('waiting').style.display = 'block';
+  updateStatus();
+  render();
+});
+</script>
+</body>
+</html>
