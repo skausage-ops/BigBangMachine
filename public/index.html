@@ -485,6 +485,7 @@ function simStep() {
     fillNeighbors(px[i], py[i], iR);
     const ti = pty[i];
     let parasiteNeighborCount = 0, drainableNeighborCount = 0;
+    let predatorNeighborCount = 0, huntableNeighborCount = 0;
 
     for (let ni = 0; ni < nBufCount; ni++) {
       const j = N_BUF[ni];
@@ -505,15 +506,21 @@ function simStep() {
 
       const tj = pty[j];
 
-      // Predator attacks all non-predators; chases prey; bonus damage vs Parasites
+      // Predator chases and attacks — but only drains energy from actual prey
       if (ti === 2 && tj !== 2) {
-        const atk = gAttack(i) * 0.00045;
-        const bonus = tj === 7 ? 1.8 : 1.0;
-        pen[i] = Math.min(1, pen[i] + atk * bonus);
-        pen[j] -= atk * 1.6 * bonus;
-        pvx[i] += dx * inv * 0.003; // chase
+        pvx[i] += dx * inv * 0.003; // chase all non-Predators
         pvy[i] += dy * inv * 0.003;
+        if (tj === 2) predatorNeighborCount++; // (unreachable here, counted below)
+        // Only drain Herbivores, Primordials, Parasites — apex prey diet
+        if (tj === 0 || tj === 3 || tj === 7) {
+          const atk = gAttack(i) * 0.00045;
+          const bonus = tj === 7 ? 1.8 : 1.0;
+          pen[i] = Math.min(1, pen[i] + atk * bonus);
+          pen[j] -= atk * 1.6 * bonus;
+          huntableNeighborCount++;
+        }
       }
+      if (ti === 2 && tj === 2) predatorNeighborCount++;
       // Herbivore eats phototrophs and actively follows them
       if (ti === 3 && tj === 1) {
         pen[i] = Math.min(1, pen[i] + 0.00035);
@@ -564,6 +571,14 @@ function simStep() {
     // Obligate parasite — no hosts nearby means starvation
     if (ti === 7 && drainableNeighborCount === 0 && nBufCount > 0) {
       pen[i] -= 0.00018;
+    }
+    // Predator density penalty — territory competition in monoculture
+    if (ti === 2 && predatorNeighborCount > 4) {
+      pen[i] -= (predatorNeighborCount - 4) * 0.00010;
+    }
+    // Obligate hunt — Predators with no huntable prey in range starve
+    if (ti === 2 && huntableNeighborCount === 0 && nBufCount > 0) {
+      pen[i] -= 0.00015;
     }
 
     if (pen[i] <= 0) { toKill.push(i); continue; }
