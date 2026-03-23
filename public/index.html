@@ -486,6 +486,7 @@ function simStep() {
     const ti = pty[i];
     let parasiteNeighborCount = 0, drainableNeighborCount = 0;
     let predatorNeighborCount = 0, huntableNeighborCount = 0;
+    let symbiontNeighborCount = 0, catalystNeighborCount = 0;
 
     for (let ni = 0; ni < nBufCount; ni++) {
       const j = N_BUF[ni];
@@ -511,8 +512,8 @@ function simStep() {
         pvx[i] += dx * inv * 0.003; // chase all non-Predators
         pvy[i] += dy * inv * 0.003;
         if (tj === 2) predatorNeighborCount++; // (unreachable here, counted below)
-        // Only drain Herbivores, Primordials, Parasites — apex prey diet
-        if (tj === 0 || tj === 3 || tj === 7) {
+        // Only drain Herbivores, Primordials, Catalysts, Parasites — apex prey diet
+        if (tj === 0 || tj === 3 || tj === 6 || tj === 7) {
           const atk = gAttack(i) * 0.00045;
           const bonus = tj === 7 ? 1.8 : 1.0;
           pen[i] = Math.min(1, pen[i] + atk * bonus);
@@ -528,9 +529,18 @@ function simStep() {
         pvx[i] += dx * inv * 0.005;
         pvy[i] += dy * inv * 0.005;
       }
+      // Herbivore eats Decomposers (detritivore cycle — keeps Decomposers in check)
+      if (ti === 3 && tj === 4) {
+        pen[i] = Math.min(1, pen[i] + 0.00025);
+        pen[j] -= 0.00025;
+        pvx[i] += dx * inv * 0.004;
+        pvy[i] += dy * inv * 0.004;
+      }
       // Parasite drains — cannot parasitize Predators (immune) or other Parasites
+      // Bonus drain on Symbionts — Parasites specifically exploit cooperative clusters
       if (ti === 7 && tj !== 2 && tj !== 7) {
-        const drain = 0.00006; // reduced further — obligate host dependency makes up for it
+        const bonus = tj === 5 ? 1.5 : 1.0;
+        const drain = 0.00006 * bonus;
         pen[i] = Math.min(1, pen[i] + drain);
         pen[j] -= drain;
         drainableNeighborCount++;
@@ -538,19 +548,31 @@ function simStep() {
       // Count same-type Parasite neighbors (for density penalty below)
       if (ti === 7 && tj === 7) parasiteNeighborCount++;
       // Symbiont gains from same type (boosted from 0.00008)
-      if (ti === 5 && ti === tj) {
+      if (ti === 5 && tj === 5) {
         pen[i] = Math.min(1, pen[i] + 0.00025);
+        symbiontNeighborCount++;
+      }
+      // Symbiont-Phototroph mutualism — both gain from proximity (mycorrhizal analogue)
+      if (ti === 5 && tj === 1) {
+        pen[i] = Math.min(1, pen[i] + 0.00010);
+        pen[j] = Math.min(1, pen[j] + 0.00010);
       }
       // Catalyst boosts neighbors and recovers 30% back (altruism now viable)
       if (ti === 6 && d < iR * 0.5 && pen[j] > 0.4) {
         pen[j] = Math.min(1, pen[j] + 0.00008);
         pen[i] = Math.min(1, pen[i] + 0.000024);
       }
+      // Catalyst density count (for penalty below)
+      if (ti === 6 && tj === 6) catalystNeighborCount++;
       // Decomposer scavenges struggling AND dying particles
       if (ti === 4 && pen[j] < 0.30) {
         const scavenge = pen[j] < 0.12 ? 0.00030 : 0.00012;
         pen[i] = Math.min(1, pen[i] + scavenge);
         pen[j] -= scavenge * 0.5;
+      }
+      // Decomposer nutrient recycling — Phototrophs near Decomposers absorb nutrients
+      if (ti === 4 && tj === 1) {
+        pen[j] = Math.min(1, pen[j] + 0.00004);
       }
       // Primordial flee if predator nearby
       if (ti === 0 && tj === 2) {
@@ -579,6 +601,14 @@ function simStep() {
     // Obligate hunt — Predators with no huntable prey in range starve
     if (ti === 2 && huntableNeighborCount === 0 && nBufCount > 0) {
       pen[i] -= 0.00015;
+    }
+    // Symbiont density penalty — overcrowded colonies collapse
+    if (ti === 5 && symbiontNeighborCount > 5) {
+      pen[i] -= (symbiontNeighborCount - 5) * 0.00010;
+    }
+    // Catalyst density penalty — too many Catalysts oversaturate the field
+    if (ti === 6 && catalystNeighborCount > 4) {
+      pen[i] -= (catalystNeighborCount - 4) * 0.00009;
     }
 
     if (pen[i] <= 0) { toKill.push(i); continue; }
