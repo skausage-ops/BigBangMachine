@@ -3,17 +3,41 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Genesis Engine — Population Metrics</title>
+<title>BIG BANG MACHINE — Population Metrics</title>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
 <style>
+:root {
+  --pip-amber:     #ffd52c;
+  --pip-amber-dim: #de9b34;
+  --pip-amber-dark:#9b6c00;
+  --pip-bg:        #0a0800;
+  --pip-panel:     #0e0b00;
+  --pip-border:    #c8881a;
+  --pip-glow:      rgba(255,213,44,0.35);
+  --pip-btn-bg:    #4a3200;
+  --pip-btn-hover: #6b4800;
+}
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
-  background: #000;
-  color: #0f0;
-  font-family: 'Courier New', monospace;
+  background: var(--pip-bg);
+  color: var(--pip-amber);
+  font-family: 'VT323', monospace;
+  font-size: 16px;
   display: flex;
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
+}
+
+#scanlines {
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0,0,0,0.13) 0px,
+    rgba(0,0,0,0.13) 2px,
+    transparent 2px,
+    transparent 4px
+  );
 }
 
 #toolbar {
@@ -21,34 +45,39 @@ body {
   align-items: center;
   gap: 10px;
   padding: 7px 12px;
-  background: rgba(0,12,0,0.95);
-  border-bottom: 1px solid #0a0;
+  background: var(--pip-panel);
+  border-bottom: 1px solid var(--pip-border);
+  box-shadow: 0 0 10px rgba(200,136,26,0.4);
   flex-shrink: 0;
 }
 #toolbar h1 {
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: #0e0;
+  font-size: 18px;
+  letter-spacing: 3px;
+  color: var(--pip-amber);
   text-transform: uppercase;
+  text-shadow: 0 0 8px var(--pip-amber), 0 0 18px rgba(255,213,44,0.4);
   flex: 1;
 }
 button {
-  background: #010;
-  color: #0e0;
-  border: 1px solid #060;
-  padding: 4px 10px;
-  font-family: 'Courier New', monospace;
-  font-size: 10px;
+  background: var(--pip-btn-bg);
+  color: var(--pip-amber);
+  border: 2px outset var(--pip-border);
+  padding: 3px 10px;
+  font-family: 'VT323', monospace;
+  font-size: 15px;
   cursor: pointer;
   letter-spacing: 1px;
+  text-shadow: 0 0 6px var(--pip-amber);
   transition: background 0.15s, border-color 0.15s;
 }
-button:hover { background: #020; border-color: #0f0; color: #0f0; }
+button:hover { background: var(--pip-btn-hover); border-color: var(--pip-amber); box-shadow: 0 0 8px var(--pip-glow); }
+button:active { border-style: inset; }
 
 #chart-area {
   flex: 1;
   position: relative;
   min-height: 0;
+  background: var(--pip-bg);
 }
 #chart-canvas {
   width: 100%;
@@ -57,25 +86,25 @@ button:hover { background: #020; border-color: #0f0; color: #0f0; }
 }
 
 #statusbar {
-  padding: 4px 12px;
-  background: rgba(0,8,0,0.95);
-  border-top: 1px solid #030;
-  font-size: 9px;
-  color: #060;
+  padding: 5px 14px;
+  background: var(--pip-panel);
+  border-top: 1px solid var(--pip-border);
+  font-size: 15px;
+  color: var(--pip-amber-dark);
   flex-shrink: 0;
   display: flex;
   gap: 20px;
 }
-#statusbar span { color: #0a0; }
+#statusbar span { color: var(--pip-amber); text-shadow: 0 0 6px var(--pip-amber); }
 
 #waiting {
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  font-size: 13px;
-  color: #040;
-  letter-spacing: 2px;
+  font-size: 20px;
+  color: var(--pip-amber-dark);
+  letter-spacing: 3px;
   text-align: center;
   line-height: 2;
 }
@@ -83,21 +112,23 @@ button:hover { background: #020; border-color: #0f0; color: #0f0; }
 </head>
 <body>
 
+<div id="scanlines"></div>
+
 <div id="toolbar">
-  <h1>Freehold Genesis Engine — Population Metrics</h1>
-  <button id="btn-json">EXPORT JSON</button>
-  <button id="btn-csv">EXPORT CSV</button>
-  <button id="btn-clear">CLEAR</button>
+  <h1>◆ BIG BANG MACHINE — LIFEFORM CENSUS ◆</h1>
+  <button id="btn-json">▼ JSON</button>
+  <button id="btn-csv">▼ CSV</button>
+  <button id="btn-clear">✕ CLEAR</button>
 </div>
 
 <div id="chart-area">
   <canvas id="chart-canvas"></canvas>
-  <div id="waiting">Waiting for simulation data…<br><span style="font-size:10px;color:#030">Open the Genesis Engine and let it run</span></div>
+  <div id="waiting">Awaiting telemetry from Vault…<br><span style="font-size:14px;color:#5a3a00">Open the Big Bang Machine and initialize</span></div>
 </div>
 
 <div id="statusbar">
-  <div>TICK <span id="st-tick">—</span></div>
-  <div>ALIVE <span id="st-alive">—</span></div>
+  <div>CHRONO <span id="st-tick">—</span></div>
+  <div>VIABLE <span id="st-alive">—</span></div>
   <div>BIRTHS <span id="st-births">—</span></div>
   <div>DEATHS <span id="st-deaths">—</span></div>
   <div>SAMPLES <span id="st-samples">0</span></div>
@@ -107,7 +138,7 @@ button:hover { background: #020; border-color: #0f0; color: #0f0; }
 <script>
 'use strict';
 
-const SPECIES = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
+const SPECIES = ['Primordial','Rad-Bloom','Rad-Scorpion','Brahmini','Mirelurk','Bloatfly','Stingwing','Gulper'];
 const COLORS  = ['#aaa','#4f4','#f55','#77f','#fa0','#0ff','#ff0','#d4f'];
 const MAX_SAMPLES = 2000;
 
@@ -187,20 +218,20 @@ function render() {
   for (const s of history) maxAlive = Math.max(maxAlive, s.alive, s.cap || 0);
 
   // Gridlines + Y labels
-  ctx.strokeStyle = '#0a0a0a';
+  ctx.strokeStyle = '#1a1000';
   ctx.lineWidth = 1;
-  ctx.fillStyle = '#034';
-  ctx.font = '9px Courier New';
+  ctx.fillStyle = '#9b6c00';
+  ctx.font = '13px VT323';
   const gridSteps = 5;
   for (let g = 0; g <= gridSteps; g++) {
     const y = Math.round(popH * (1 - g / gridSteps)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(W, y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(44, y); ctx.lineTo(W, y); ctx.stroke();
     const label = Math.round(maxAlive * g / gridSteps).toLocaleString();
-    ctx.fillText(label, 2, y + 3);
+    ctx.fillText(label, 2, y + 4);
   }
 
   // Helper: map sample index to x coord
-  function sx(i) { return 40 + (i / (n - 1)) * (W - 40); }
+  function sx(i) { return 44 + (i / (n - 1)) * (W - 44); }
   function py(v)  { return popH * (1 - v / maxAlive); }
 
   // Per-species lines (thinner, behind total)
@@ -216,8 +247,8 @@ function render() {
     ctx.stroke();
   }
 
-  // Total alive (white, on top)
-  ctx.strokeStyle = 'rgba(210,255,210,0.95)';
+  // Total alive (amber, on top)
+  ctx.strokeStyle = 'rgba(255,213,44,0.95)';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
@@ -228,45 +259,45 @@ function render() {
   ctx.stroke();
 
   // Legend
-  ctx.font = '9px Courier New';
-  let lx = 42;
+  ctx.font = '13px VT323';
+  let lx = 46;
   const legendY = popH - 6;
-  ctx.fillStyle = 'rgba(210,255,210,0.9)';
-  ctx.fillText('● TOTAL', lx, legendY); lx += 58;
+  ctx.fillStyle = 'rgba(255,213,44,0.9)';
+  ctx.fillText('● TOTAL', lx, legendY); lx += 62;
   for (let ti = 0; ti < SPECIES.length; ti++) {
-    if (lx > W - 70) break;
+    if (lx > W - 80) break;
     ctx.fillStyle = COLORS[ti];
-    ctx.fillText('● ' + SPECIES[ti].slice(0, 5), lx, legendY);
-    lx += 56;
+    ctx.fillText('● ' + SPECIES[ti].slice(0, 7), lx, legendY);
+    lx += 68;
   }
 
   // Birth / Death rate bars
   let maxRate = 1;
   for (const s of history) maxRate = Math.max(maxRate, s.births, s.deaths);
 
-  const barW = Math.max(1, (W - 40) / n * 0.45);
+  const barW = Math.max(1, (W - 44) / n * 0.45);
   for (let i = 0; i < n; i++) {
     const x = sx(i);
     const bh = (history[i].births / maxRate) * rateH;
     const dh = (history[i].deaths  / maxRate) * rateH;
-    ctx.fillStyle = 'rgba(0,200,0,0.75)';
+    ctx.fillStyle = 'rgba(255,180,0,0.75)';
     ctx.fillRect(x - barW, rateY + rateH - bh, barW, bh);
-    ctx.fillStyle = 'rgba(200,0,0,0.75)';
+    ctx.fillStyle = 'rgba(200,50,0,0.75)';
     ctx.fillRect(x, rateY + rateH - dh, barW, dh);
   }
 
   // Rate legend
-  ctx.font = '9px Courier New';
-  ctx.fillStyle = 'rgba(0,200,0,0.9)';  ctx.fillText('▌ BIRTHS', 42, rateY + 12);
-  ctx.fillStyle = 'rgba(200,0,0,0.9)';  ctx.fillText('▌ DEATHS', 100, rateY + 12);
+  ctx.font = '13px VT323';
+  ctx.fillStyle = 'rgba(255,180,0,0.9)';  ctx.fillText('▌ BIRTHS', 46, rateY + 14);
+  ctx.fillStyle = 'rgba(200,50,0,0.9)';   ctx.fillText('▌ DEATHS', 116, rateY + 14);
 
   // X-axis tick labels (show tick numbers at regular intervals)
-  ctx.fillStyle = '#050';
-  ctx.font = '8px Courier New';
+  ctx.fillStyle = '#5a3a00';
+  ctx.font = '12px VT323';
   const xStep = Math.max(1, Math.floor(n / 8));
   for (let i = 0; i < n; i += xStep) {
     const x = sx(i);
-    ctx.fillText(history[i].tick.toLocaleString(), x - 10, H - 2);
+    ctx.fillText(history[i].tick.toLocaleString(), x - 12, H - 3);
   }
 }
 
@@ -304,7 +335,7 @@ document.getElementById('btn-json').addEventListener('click', () => {
     }))
   };
   downloadBlob(JSON.stringify(payload, null, 2),
-    `genesis-${timestamp()}.json`, 'application/json');
+    `bigbang-${timestamp()}.json`, 'application/json');
 });
 
 document.getElementById('btn-csv').addEventListener('click', () => {
@@ -314,7 +345,7 @@ document.getElementById('btn-csv').addEventListener('click', () => {
     [s.tick, s.alive, s.births, s.deaths, ...s.species].join(',')
   );
   downloadBlob([header, ...rows].join('\n'),
-    `genesis-${timestamp()}.csv`, 'text/csv');
+    `bigbang-${timestamp()}.csv`, 'text/csv');
 });
 
 document.getElementById('btn-clear').addEventListener('click', () => {

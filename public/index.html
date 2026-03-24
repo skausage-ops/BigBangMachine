@@ -3,16 +3,40 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Freehold Genesis Engine</title>
+<title>BIG BANG MACHINE — Vault-Tec BioDome Simulator</title>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
 <style>
+:root {
+  --pip-amber:     #ffd52c;
+  --pip-amber-dim: #de9b34;
+  --pip-amber-dark:#9b6c00;
+  --pip-bg:        #0a0800;
+  --pip-panel:     #0e0b00;
+  --pip-border:    #c8881a;
+  --pip-glow:      rgba(255,213,44,0.35);
+  --pip-btn-bg:    #4a3200;
+  --pip-btn-hover: #6b4800;
+}
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
-  background: #000;
+  background: var(--pip-bg);
   overflow: hidden;
-  font-family: 'Courier New', monospace;
-  color: #0f0;
+  font-family: 'VT323', monospace;
+  font-size: 15px;
+  color: var(--pip-amber);
   display: flex;
   height: 100vh;
+}
+
+#scanlines {
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0,0,0,0.13) 0px,
+    rgba(0,0,0,0.13) 2px,
+    transparent 2px,
+    transparent 4px
+  );
 }
 
 /* ── Sidebars ─────────────────────────── */
@@ -25,8 +49,9 @@ body {
   padding: 8px;
   overflow-y: auto;
   overflow-x: hidden;
-  background: rgba(0,8,0,0.97);
-  border-right: 1px solid #0a0;
+  background: var(--pip-panel);
+  border-right: 1px solid var(--pip-border);
+  box-shadow: inset -4px 0 12px rgba(200,136,26,0.1);
 }
 #right-bar {
   width: 222px;
@@ -37,8 +62,9 @@ body {
   padding: 8px;
   overflow-y: auto;
   overflow-x: hidden;
-  background: rgba(0,8,0,0.97);
-  border-left: 1px solid #0a0;
+  background: var(--pip-panel);
+  border-left: 1px solid var(--pip-border);
+  box-shadow: inset 4px 0 12px rgba(200,136,26,0.1);
 }
 
 /* ── Simulation viewport ──────────────── */
@@ -58,174 +84,180 @@ canvas#c {
 .panel {
   background: transparent;
   padding: 0;
-  font-size: 11px;
+  font-size: 13px;
   user-select: none;
   flex-shrink: 0;
 }
 .panel h3 {
-  color: #0e0;
-  font-size: 9px;
-  letter-spacing: 2.5px;
+  color: var(--pip-amber);
+  font-size: 12px;
+  letter-spacing: 3px;
   text-transform: uppercase;
   margin-bottom: 7px;
-  border-bottom: 1px solid #040;
+  border-bottom: 1px solid var(--pip-border);
   padding-bottom: 4px;
+  text-shadow: 0 0 6px var(--pip-amber);
 }
 
 /* Hardware monitor bar styles */
-.hw-bar-bg { flex: 1; height: 5px; background: #010; border-radius: 3px; overflow: hidden; }
+.hw-bar-bg { flex: 1; height: 5px; background: #1a1000; border-radius: 3px; overflow: hidden; }
 .hw-bar-fill { height: 100%; border-radius: 3px; transition: width 0.5s; }
 
-.sr { display: flex; justify-content: space-between; margin: 3px 0; color: #0b0; font-size: 10px; }
-.sv { color: #0f0; font-weight: bold; }
+.sr { display: flex; justify-content: space-between; margin: 3px 0; color: var(--pip-amber-dark); font-size: 12px; }
+.sv { color: var(--pip-amber); font-weight: normal; text-shadow: 0 0 5px var(--pip-amber); }
 
 .sp-row { display: flex; align-items: center; gap: 5px; margin: 3px 0; }
 .sp-dot  { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.sp-name { font-size: 9px; color: #0a0; width: 68px; overflow: hidden; white-space: nowrap; }
-.sp-bg   { flex: 1; height: 4px; background: #010; border-radius: 2px; }
+.sp-name { font-size: 11px; color: var(--pip-amber-dim); width: 76px; overflow: hidden; white-space: nowrap; }
+.sp-bg   { flex: 1; height: 4px; background: #1a1000; border-radius: 2px; }
 .sp-bar  { height: 100%; border-radius: 2px; transition: width 0.4s; }
-.sp-cnt  { width: 32px; text-align: right; color: #0f0; font-size: 9px; }
+.sp-cnt  { width: 36px; text-align: right; color: var(--pip-amber); font-size: 11px; }
 
-.ev-item { font-size: 9px; color: #060; margin: 2px 0; border-left: 2px solid #030; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ev-item.birth    { border-color: #0d0; color: #0c0; }
-.ev-item.death    { border-color: #900; color: #a00; }
-.ev-item.mutation { border-color: #880; color: #aa0; }
-.ev-item.evo      { border-color: #088; color: #0aa; }
+.ev-item { font-size: 11px; color: var(--pip-amber-dark); margin: 2px 0; border-left: 2px solid #4a3200; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-item.birth    { border-color: #8b6914; color: var(--pip-amber-dim); }
+.ev-item.death    { border-color: #900; color: #c84400; }
+.ev-item.mutation { border-color: #9b8800; color: #d4a800; }
+.ev-item.evo      { border-color: #8b6914; color: var(--pip-amber); }
 #ev-list { overflow: hidden; max-height: 130px; }
 
-.if { font-size: 10px; color: #0b0; margin: 2px 0; }
-.if span { color: #0f0; }
+.if { font-size: 12px; color: var(--pip-amber-dim); margin: 2px 0; }
+.if span { color: var(--pip-amber); }
 .g-row { display: flex; gap: 2px; margin: 5px 0; flex-wrap: wrap; }
-.g-byte { width: 22px; height: 18px; background: #010; border: 1px solid #040; border-radius: 2px;
-  display: flex; align-items: center; justify-content: center; font-size: 8px; }
+.g-byte { width: 22px; height: 18px; background: #1a1000; border: 1px solid #4a3200; border-radius: 2px;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--pip-amber-dim); }
 
 button {
-  background: #010; color: #0e0; border: 1px solid #060;
-  padding: 5px 0; font-family: 'Courier New', monospace;
-  font-size: 10px; cursor: pointer; width: 100%; margin: 2px 0;
-  letter-spacing: 1px; transition: background 0.15s, border-color 0.15s;
+  background: var(--pip-btn-bg); color: var(--pip-amber); border: 2px outset var(--pip-border);
+  padding: 4px 0; font-family: 'VT323', monospace;
+  font-size: 14px; cursor: pointer; width: 100%; margin: 2px 0;
+  letter-spacing: 1px; text-shadow: 0 0 6px var(--pip-amber);
+  transition: background 0.15s, border-color 0.15s;
 }
-button:hover { background: #020; border-color: #0f0; color: #0f0; }
+button:hover { background: var(--pip-btn-hover); border-color: var(--pip-amber); box-shadow: 0 0 8px var(--pip-glow); }
+button:active { border-style: inset; }
 
 .sl-row { margin: 5px 0; }
-.sl-row label { display: flex; justify-content: space-between; font-size: 9px; color: #080; margin-bottom: 2px; }
-input[type=range] { width: 100%; accent-color: #0c0; height: 12px; cursor: pointer; }
+.sl-row label { display: flex; justify-content: space-between; font-size: 12px; color: var(--pip-amber-dim); margin-bottom: 2px; }
+input[type=range] { width: 100%; accent-color: var(--pip-amber); height: 12px; cursor: pointer; }
 
-.kw { display: inline-block; background: #010; border: 1px solid #040; border-radius: 2px;
-  padding: 0 3px; font-size: 8px; color: #060; }
-#help { font-size: 8px; color: #040; margin-top: 6px; line-height: 1.7; }
+.kw { display: inline-block; background: #1a1000; border: 1px solid #4a3200; border-radius: 2px;
+  padding: 0 3px; font-size: 11px; color: var(--pip-amber-dark); }
+#help { font-size: 11px; color: var(--pip-amber-dark); margin-top: 6px; line-height: 1.7; }
 
 #paused { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
-  font-size: 52px; color: rgba(0,255,0,0.25); letter-spacing: 10px;
+  font-size: 64px; color: rgba(255,213,44,0.2); letter-spacing: 10px;
+  text-shadow: 0 0 30px rgba(255,213,44,0.3);
   pointer-events: none; display: none; }
 
 #seed-row { display: flex; gap: 4px; margin: 3px 0; }
 #seed-input {
-  flex: 1; background: #010; color: #0f0; border: 1px solid #060;
-  padding: 4px 6px; font-family: 'Courier New', monospace; font-size: 10px;
+  flex: 1; background: #1a1000; color: var(--pip-amber); border: 1px solid var(--pip-border);
+  padding: 4px 6px; font-family: 'VT323', monospace; font-size: 13px;
 }
 </style>
 </head>
 <body>
+<div id="scanlines"></div>
 
 <!-- LEFT SIDEBAR -->
 <div id="left-bar">
 
-  <!-- Universe Status -->
+  <!-- Vault Status -->
   <div class="panel" id="p-status">
-    <h3>Universe Status</h3>
-    <div class="sr"><span>TICK</span><span class="sv" id="s-tick">0</span></div>
-    <div class="sr"><span>ALIVE</span><span class="sv" id="s-alive">0</span></div>
+    <h3>◆ Vault Status</h3>
+    <div class="sr"><span>CHRONO</span><span class="sv" id="s-tick">0</span></div>
+    <div class="sr"><span>VIABLE</span><span class="sv" id="s-alive">0</span></div>
     <div class="sr"><span>BIRTHS</span><span class="sv" id="s-births">0</span></div>
     <div class="sr"><span>DEATHS</span><span class="sv" id="s-deaths">0</span></div>
     <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
-    <div class="sr"><span>AVG ENERGY</span><span class="sv" id="s-eng">0.000</span></div>
+    <div class="sr"><span>MEAN RAD</span><span class="sv" id="s-eng">0.000</span></div>
     <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
   </div>
 
-  <!-- Species Panel -->
+  <!-- Lifeforms Panel -->
   <div class="panel" id="p-species">
-    <h3>Species</h3>
+    <h3>◆ Lifeforms</h3>
     <div id="sp-list"></div>
   </div>
 
   <!-- Phylogenetic Mini-map -->
   <div class="panel" id="p-phylo">
-    <h3>Lineage Map</h3>
+    <h3>◆ Genealogy Matrix</h3>
     <canvas id="phylo" width="186" height="110"></canvas>
   </div>
 
   <!-- Hardware Monitor -->
   <div class="panel" id="p-hw">
-    <h3>Hardware</h3>
-    <div class="sr"><span>JS HEAP</span><span class="sv" id="hw-heap">—</span></div>
+    <h3>◆ Pip-Boy Diagnostics</h3>
+    <div class="sr"><span>MEM HEAP</span><span class="sv" id="hw-heap">—</span></div>
     <div style="display:flex;align-items:center;gap:5px;margin:2px 0">
-      <div class="hw-bar-bg"><div class="hw-bar-fill" id="hw-heap-bar" style="width:0%;background:#0a0"></div></div>
+      <div class="hw-bar-bg"><div class="hw-bar-fill" id="hw-heap-bar" style="width:0%;background:#c8881a"></div></div>
     </div>
     <div class="sr"><span>SYS RAM</span><span class="sv" id="hw-ram">—</span></div>
     <div style="display:flex;align-items:center;gap:5px;margin:2px 0">
-      <div class="hw-bar-bg"><div class="hw-bar-fill" id="hw-ram-bar" style="width:0%;background:#0c8"></div></div>
+      <div class="hw-bar-bg"><div class="hw-bar-fill" id="hw-ram-bar" style="width:0%;background:#de9b34"></div></div>
     </div>
     <div class="sr"><span>RAM FREE</span><span class="sv" id="hw-ram-free">—</span></div>
     <div class="sr"><span>PARTICLES</span><span class="sv" id="hw-particles">0</span></div>
-    <div class="sr"><span>CAP HEADROOM</span><span class="sv" id="hw-headroom">—</span></div>
+    <div class="sr"><span>VAULT CAP</span><span class="sv" id="hw-headroom">—</span></div>
   </div>
 
 </div>
 
 <!-- SIMULATION VIEWPORT -->
 <div id="sim-wrap">
-  <canvas id="c"></canvas>
-  <div id="paused">PAUSED</div>
+  <canvas id="temp-canvas" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:1;image-rendering:pixelated"></canvas>
+  <canvas id="c" style="position:absolute;top:0;left:0;width:100%;height:100%;z-index:2"></canvas>
+  <div id="paused">STASIS</div>
 </div>
 
 <!-- RIGHT SIDEBAR -->
 <div id="right-bar">
 
-  <!-- Controls -->
+  <!-- Field Controls -->
   <div class="panel" id="p-controls">
-    <h3>Controls</h3>
-    <button id="btn-new">NEW UNIVERSE</button>
-    <button id="btn-pause">PAUSE [SPACE]</button>
-    <button id="btn-chart">CHART [C]</button>
-    <button id="btn-export">EXPORT DATA</button>
+    <h3>◆ Field Controls</h3>
+    <button id="btn-new">► GENESIS</button>
+    <button id="btn-pause">❚❚ STASIS [SPC]</button>
+    <button id="btn-chart">📊 METRICS [C]</button>
+    <button id="btn-export">▼ EXPORT DATA</button>
     <div id="seed-row">
       <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
-      <button style="width:auto;padding:5px 8px" id="btn-seed">GO</button>
+      <button style="width:auto;padding:4px 8px" id="btn-seed">GO</button>
     </div>
     <div class="sl-row">
-      <label><span>SPEED</span><span id="lbl-spd">1×</span></label>
-      <input type="range" id="sl-spd" min="0" max="4" step="1" value="0">
+      <label><span>TEMPERATURE</span><span id="lbl-spd" style="font-size:10px">ABSOLUTE ZERO</span></label>
+      <input type="range" id="sl-spd" min="0" max="13" step="1" value="0">
     </div>
     <div class="sl-row">
       <label><span>MUTATION</span><span id="lbl-mut">0.010</span></label>
-      <input type="range" id="sl-mut" min="1" max="200" step="1" value="10">
+      <input type="range" id="sl-mut" min="0" max="500" step="1" value="10">
     </div>
     <div class="sl-row">
-      <label><span>ENERGY FLUX</span><span id="lbl-flux">1.0×</span></label>
-      <input type="range" id="sl-flux" min="10" max="300" step="5" value="100">
+      <label><span>RAD FLUX</span><span id="lbl-flux">1.0×</span></label>
+      <input type="range" id="sl-flux" min="5" max="2000" step="5" value="100">
     </div>
     <div class="sl-row">
-      <label><span>CAPACITY</span><span id="lbl-cap">5000</span></label>
-      <input type="range" id="sl-cap" min="500" max="10000" step="500" value="5000">
+      <label><span>VAULT CAP</span><span id="lbl-cap">5,000</span></label>
+      <input type="range" id="sl-cap" min="100" max="20000" step="100" value="5000">
     </div>
     <div id="help">
-      <span class="kw">SPACE</span> pause &nbsp;<span class="kw">R</span> new universe<br>
-      <span class="kw">+</span>/<span class="kw">-</span> speed &nbsp;<span class="kw">T</span> trails<br>
-      <span class="kw">F</span> follow random &nbsp;<span class="kw">S</span> screenshot<br>
-      <span class="kw">C</span> toggle chart &nbsp;&nbsp;Click to inspect
+      <span class="kw">SPACE</span> stasis &nbsp;<span class="kw">R</span> genesis<br>
+      <span class="kw">+</span>/<span class="kw">-</span> temperature &nbsp;<span class="kw">T</span> trails<br>
+      <span class="kw">F</span> follow unit &nbsp;<span class="kw">S</span> screenshot<br>
+      <span class="kw">C</span> metrics &nbsp;&nbsp;Click to scan
     </div>
   </div>
 
-  <!-- Particle Inspector -->
+  <!-- Bio-Scanner -->
   <div class="panel" id="p-inspect">
-    <h3>Inspector</h3>
-    <div id="inspect-body"><div class="if" style="color:#040">Click a particle to inspect</div></div>
+    <h3>◆ Bio-Scanner</h3>
+    <div id="inspect-body"><div class="if" style="color:#5a3a00">Click a lifeform to scan</div></div>
   </div>
 
-  <!-- Evolutionary Events -->
+  <!-- Mutation Log -->
   <div class="panel" id="p-events">
-    <h3>Evolutionary Events</h3>
+    <h3>◆ Mutation Log</h3>
     <div id="ev-list"></div>
   </div>
 
@@ -248,9 +280,9 @@ const ENERGY_GAIN = 0.00055;
 // Max lifespan in sim-frames per type — creates generational turnover & GoL-like waves
 // [Primordial, Phototroph, Predator, Herbivore, Decomposer, Symbiont, Catalyst, Parasite]
 const T_MAX_AGE = [420, 360, 300, 340, 480, 320, 260, 240];
-const SPEEDS = [1, 2, 4, 8, 16];
+const SPEEDS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64];
 
-const T_NAMES  = ['Primordial','Phototroph','Predator','Herbivore','Decomposer','Symbiont','Catalyst','Parasite'];
+const T_NAMES  = ['Primordial','Rad-Bloom','Rad-Scorpion','Brahmini','Mirelurk','Bloatfly','Stingwing','Gulper'];
 const T_CSS    = ['#888','#1e1','#e22','#36f','#d72','#1ee','#ee1','#b1f'];
 const T_COLOR  = [
   [0.50,0.50,0.50],[0.10,0.90,0.10],[0.90,0.12,0.12],[0.20,0.40,0.95],
@@ -260,7 +292,8 @@ const T_COLOR  = [
 // ============================================================
 // STATE
 // ============================================================
-let cfg = { cap: 5000, mutBase: 0.01, energyFlux: 1.0, speedMult: 1, trails: false };
+const TEMP_DESCS = ['ABSOLUTE ZERO','CRYO','COLD','COOL','MILD','MILD+','WARM','WARM+','HOT','HOT+','SEARING','PLASMA','NOVA TEMP','INFERNO'];
+let cfg = { cap: 5000, mutBase: 0.01, energyFlux: 1.0, speedMult: 1, tempLevel: 0.5, trails: false };
 
 let MAX_P, px, py, pvx, pvy, pen, pty, pge, pag, pal;
 let freeList, aliveList, aliveCount;
@@ -271,7 +304,7 @@ let tick, paused, totBirths, totDeaths, totMuts, selIdx;
 let evLog = [];
 
 // ── Web Worker / SharedArrayBuffer ──────────────────────────────────────────
-let sabParticles = null, sabCtrl = null, sabAliveList = null;
+let sabParticles = null, sabCtrl = null, sabAliveList = null, sabTempField = null;
 let simWorker = null, workerMode = false;
 
 // SAB memory layout (must mirror sim-worker.js exactly)
@@ -287,10 +320,11 @@ function makeSabLayout(mp) {
   const PGE = PAL + mp;               // Uint8[mp * GENOME]
   const PAG = PGE + mp * GENOME;      // Uint32[mp]  — offset = C + mp*30
   const ALIVE = PAG + mp * 4;         // Int32[mp]   — offset = C + mp*34
-  const EPOS  = ALIVE + mp * 4;       // Float32[ESRC_N * 2]
-  const ESTR  = EPOS + ESRC_N * 2 * 4;// Float32[ESRC_N]
-  const SIZE  = ESTR + ESRC_N * 4;
-  return { PX, PY, PVX, PVY, PEN, PTY, PAL, PGE, PAG, ALIVE, EPOS, ESTR, SIZE };
+  const EPOS  = ALIVE + mp * 4;         // Float32[ESRC_N * 2]
+  const ESTR  = EPOS + ESRC_N * 2 * 4;  // Float32[ESRC_N]
+  const TEMP  = ESTR + ESRC_N * 4;      // Float32[GS*GS] temperature field
+  const SIZE  = TEMP + GS * GS * 4;
+  return { PX, PY, PVX, PVY, PEN, PTY, PAL, PGE, PAG, ALIVE, EPOS, ESTR, TEMP, SIZE };
 }
 
 // Neighbor buffer — avoids per-particle allocation
@@ -864,7 +898,50 @@ let rInterleaved; // interleaved render array [x, y, energy, type] per particle
 gl.enable(gl.BLEND);
 gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive
 
+// ── Temperature heatmap (2D canvas under WebGL layer) ───────────────────────
+const tempCanvas = document.getElementById('temp-canvas');
+const tempCtx    = tempCanvas.getContext('2d');
+let   tempImgData = null;
+
+function drawTempField() {
+  if (!sabTempField || !workerMode) return;
+  const W = tempCanvas.clientWidth  | 0;
+  const H = tempCanvas.clientHeight | 0;
+  if (W < 1 || H < 1) return;
+  // Use the 32×32 grid directly — CSS image-rendering:pixelated handles upscale
+  if (tempCanvas.width !== GS || tempCanvas.height !== GS) {
+    tempCanvas.width  = GS;
+    tempCanvas.height = GS;
+    tempImgData = tempCtx.createImageData(GS, GS);
+  }
+  const d = tempImgData.data;
+  for (let cy = 0; cy < GS; cy++) {
+    for (let cx = 0; cx < GS; cx++) {
+      const t   = sabTempField[cy * GS + cx];   // 0 (cold) → 1 (hot)
+      const idx = (cy * GS + cx) * 4;
+      if (t < 0.5) {
+        // Cold side: deep blue-purple
+        const f = 1 - t / 0.5;          // 0 at T=0.5, 1 at T=0
+        d[idx]   = (f * 30)  | 0;       // R: 0–30
+        d[idx+1] = (f * 0)   | 0;       // G: 0
+        d[idx+2] = (f * 140) | 0;       // B: 0–140
+        d[idx+3] = (f * 160) | 0;       // A: 0–160
+      } else {
+        // Hot side: amber-orange-red
+        const f = (t - 0.5) / 0.5;      // 0 at T=0.5, 1 at T=1.0
+        d[idx]   = (f * 220 + 20) | 0;  // R: 20–240
+        d[idx+1] = (f * 60)  | 0;       // G: 0–60
+        d[idx+2] = 0;                    // B: 0
+        d[idx+3] = (f * 150) | 0;       // A: 0–150
+      }
+    }
+  }
+  tempCtx.putImageData(tempImgData, 0, 0);
+}
+
 function render() {
+  drawTempField();
+
   if (cfg.trails) {
     gl.clearColor(0.008, 0.008, 0.015, 0.18);
   } else {
@@ -974,7 +1051,7 @@ function updateDash() {
       <div class="if">MUT RATE: <span>${(gMutRate(i)*1000).toFixed(2)}‰</span></div>
       <div class="if">GENOME:${gHtml}</div>`;
   } else if (selIdx >= 0) {
-    document.getElementById('inspect-body').innerHTML = '<div class="if" style="color:#600">Particle deceased</div>';
+    document.getElementById('inspect-body').innerHTML = '<div class="if" style="color:#8b2200">LIFEFORM TERMINATED</div>';
   }
 
   // Events
@@ -983,6 +1060,7 @@ function updateDash() {
     const ev = evLog[e];
     evHtml += `<div class="ev-item ${ev.cls}">[${ev.t}] ${ev.msg}</div>`;
   }
+  if (!evHtml) evHtml = '<div class="ev-item" style="color:#5a3a00">NO ANOMALIES DETECTED</div>';
   document.getElementById('ev-list').innerHTML = evHtml;
 
   // Hardware monitor (browser JS heap — Chrome only)
@@ -994,7 +1072,7 @@ function updateDash() {
     const limMB  = (limit / 1048576).toFixed(0);
     document.getElementById('hw-heap').textContent = `${usedMB}/${limMB} MB`;
     document.getElementById('hw-heap-bar').style.width = pct + '%';
-    document.getElementById('hw-heap-bar').style.background = pct > 75 ? '#f80' : pct > 50 ? '#aa0' : '#0a0';
+    document.getElementById('hw-heap-bar').style.background = pct > 75 ? '#c83200' : pct > 50 ? '#de9b34' : '#c8881a';
   }
   // Particle stats
   const cap = parseInt(document.getElementById('sl-cap').value, 10);
@@ -1015,7 +1093,7 @@ function updateDash() {
     document.getElementById('hw-ram').textContent      = `${usedGB}/${totGB} GB`;
     document.getElementById('hw-ram-free').textContent = `${freeGB} GB`;
     document.getElementById('hw-ram-bar').style.width  = pct + '%';
-    document.getElementById('hw-ram-bar').style.background = pct > 85 ? '#f44' : pct > 65 ? '#f80' : '#0c8';
+    document.getElementById('hw-ram-bar').style.background = pct > 85 ? '#c83200' : pct > 65 ? '#de9b34' : '#c8881a';
   }).catch(() => {
     document.getElementById('hw-ram').textContent = 'unavailable';
   });
@@ -1142,7 +1220,7 @@ document.addEventListener('keydown', e => {
       openChart(); break;
     case 'Equal': case 'NumpadAdd': {
       const s = document.getElementById('sl-spd');
-      s.value = Math.min(4, +s.value + 1);
+      s.value = Math.min(13, +s.value + 1);
       s.dispatchEvent(new Event('input')); break;
     }
     case 'Minus': case 'NumpadSubtract': {
@@ -1165,13 +1243,15 @@ function togglePause() {
   paused = !paused;
   if (simWorker) simWorker.postMessage({ type: 'pause', paused });
   document.getElementById('paused').style.display = paused ? 'block' : 'none';
-  document.getElementById('btn-pause').textContent = paused ? 'RESUME [SPACE]' : 'PAUSE [SPACE]';
+  document.getElementById('btn-pause').textContent = paused ? '► RESUME [SPC]' : '❚❚ STASIS [SPC]';
 }
 
 document.getElementById('sl-spd').addEventListener('input', e => {
-  cfg.speedMult = SPEEDS[+e.target.value];
-  document.getElementById('lbl-spd').textContent = SPEEDS[+e.target.value] + '×';
-  if (simWorker) simWorker.postMessage({ type: 'cfg', cfg: { speedMult: cfg.speedMult } });
+  const v = +e.target.value;
+  cfg.speedMult = SPEEDS[v];
+  cfg.tempLevel = v / 13;
+  document.getElementById('lbl-spd').textContent = TEMP_DESCS[v];
+  if (simWorker) simWorker.postMessage({ type: 'cfg', cfg: { speedMult: cfg.speedMult, tempLevel: cfg.tempLevel } });
 });
 document.getElementById('sl-mut').addEventListener('input', e => {
   cfg.mutBase = +e.target.value / 1000;
@@ -1300,7 +1380,7 @@ function initUniverse(seed) {
   selIdx = -1; evLog = [];
 
   document.getElementById('paused').style.display = 'none';
-  document.getElementById('btn-pause').textContent = 'PAUSE [SPACE]';
+  document.getElementById('btn-pause').textContent = '❚❚ STASIS [SPC]';
 
   MAX_P = cfg.cap + 3000;
   allocParticles();
@@ -1361,6 +1441,7 @@ function initUniverse(seed) {
     // Energy source render buffers live in SAB so worker can update them
     eSrcPos      = new Float32Array(sabParticles, L.EPOS, ESRC_N * 2);
     eSrcStr      = new Float32Array(sabParticles, L.ESTR, ESRC_N);
+    sabTempField = new Float32Array(sabParticles, L.TEMP, GS * GS);
 
     // Particle arrays now point to SAB — clear and re-seed directly into shared memory
     freeList.length = 0;
@@ -1416,7 +1497,7 @@ function initUniverse(seed) {
     genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
   }
 
-  addEv('evo', `Genesis — ${cfg.cap} particles seeded across all species. Let the selection begin.`, 'evo');
+  addEv('evo', `◆ VAULT INITIALIZED — ${cfg.cap} lifeforms released. Natural selection commences.`, 'evo');
   updateDash();
 }
 

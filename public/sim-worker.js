@@ -11,8 +11,14 @@ const DRAIN_BASE   = 0.000035;
 const ENERGY_GAIN  = 0.00055;
 const REPRO_INTERVAL = 14;
 const T_MAX_AGE    = [420, 360, 300, 340, 480, 320, 260, 240];
-const T_NAMES      = ['Primordial','Phototroph','Predator','Herbivore',
-                      'Decomposer','Symbiont','Catalyst','Parasite'];
+const T_NAMES      = ['Primordial','Rad-Bloom','Rad-Scorpion','Brahmini',
+                      'Mirelurk','Bloatfly','Stingwing','Gulper'];
+// Optimal temperature (0=cold, 1=hot) per species — drives thermal selection pressure
+// Primordial:neutral  Rad-Bloom:warm  Rad-Scorpion:cool  Brahmini:neutral
+// Mirelurk:cold       Bloatfly:warm   Stingwing:hot      Gulper:cold
+const T_OPT_TEMP   = [0.50, 0.70, 0.35, 0.50, 0.20, 0.65, 0.85, 0.20];
+const TEMP_STRESS  = 1.8;  // drain multiplier at maximum thermal deviation
+const TEMP_KINETIC = 0.7;  // velocity scale coefficient from temperature
 const CHART_CAP    = 300;
 
 // ── SAB LAYOUT (must mirror index.html exactly) ───────────────────────────────
@@ -30,8 +36,9 @@ function makeSabLayout(mp) {
   const ALIVE = PAG  + mp * 4;
   const EPOS  = ALIVE + mp * 4;
   const ESTR  = EPOS  + ESRC_N * 2 * 4;
-  const SIZE  = ESTR  + ESRC_N * 4;
-  return { PX, PY, PVX, PVY, PEN, PTY, PAL, PGE, PAG, ALIVE, EPOS, ESTR, SIZE };
+  const TEMP  = ESTR  + ESRC_N * 4;       // Float32[GS*GS] temperature field
+  const SIZE  = TEMP  + GS * GS * 4;
+  return { PX, PY, PVX, PVY, PEN, PTY, PAL, PGE, PAG, ALIVE, EPOS, ESTR, TEMP, SIZE };
 }
 
 // ── PRNG ──────────────────────────────────────────────────────────────────────
@@ -57,7 +64,7 @@ function tdist2(ax, ay, bx, by) {
 
 // ── SAB VIEWS (set in onmessage init) ─────────────────────────────────────────
 let ctrl, px, py, pvx, pvy, pen, pty, pal, pge, pag, sabAliveList;
-let sabESrcPos, sabESrcStr;
+let sabESrcPos, sabESrcStr, tempField;
 
 // ── GENOME ACCESSORS ──────────────────────────────────────────────────────────
 function gg(i, g)        { return pge[i * GENOME + g]; }
@@ -198,6 +205,78 @@ function kill(i) {
   if (rand() < 0.015) addEv('death', `${T_NAMES[pty[i]]} died (age ${pag[i]})`, 'death');
 }
 
+// ── TEMPERATURE FIELD ─────────────────────────────────────────────────────────
+let tempDiffuseTick = 0;
+
+function diffuseTemp() {
+  const ambient = cfg.tempLevel;
+  // Diffusion: 78% self + 5.5% each cardinal neighbour + 5% pull to ambient
+  for (let cy = 0; cy < GS; cy++) {
+    for (let cx = 0; cx < GS; cx++) {
+      const i  = cy * GS + cx;
+      const n  = ((cy - 1 + GS) % GS) * GS + cx;
+      const s  = ((cy + 1)      % GS) * GS + cx;
+      const w  = cy * GS + (cx - 1 + GS) % GS;
+      const e  = cy * GS + (cx + 1)      % GS;
+      tempField[i] = tempField[i] * 0.78
+        + (tempField[n] + tempField[s] + tempField[w] + tempField[e]) * 0.045
+        + ambient * 0.04;
+    }
+  }
+  // Energy sources radiate heat outward; obstacles are thermal sinks
+  for (let si = 0; si < eSrc.length; si++) {
+    const cx = Math.min(GS - 1, (eSrc[si].x * GS) | 0);
+    const cy = Math.min(GS - 1, (eSrc[si].y * GS) | 0);
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const gx = ((cx + dx) % GS + GS) % GS;
+        const gy = ((cy + dy) % GS + GS) % GS;
+        const dist = Math.max(1, Math.abs(dx) + Math.abs(dy));
+        tempField[gy * GS + gx] = clamp(
+          tempField[gy * GS + gx] + eSrc[si].str * 0.018 / dist, 0, 1);
+      }
+    }
+  }
+  for (let oi = 0; oi < eObs.length; oi++) {
+    const cx = Math.min(GS - 1, (eObs[oi].x * GS) | 0);
+    const cy = Math.min(GS - 1, (eObs[oi].y * GS) | 0);
+    tempField[cy * GS + cx] = clamp(tempField[cy * GS + cx] - 0.04, 0, 1);
+  }
+  // Add tiny fluctuation noise every few diffuse passes
+  if ((tempDiffuseTick & 7) === 0) {
+    for (let k = 0; k < 12; k++) {
+      const ci = (rand() * GS * GS) | 0;
+      tempField[ci] = clamp(tempField[ci] + (rand() - 0.5) * 0.06, 0, 1);
+    }
+  }
+  tempDiffuseTick++;
+}
+
+function initTempField() {
+  const ambient = cfg.tempLevel;
+  for (let cy = 0; cy < GS; cy++) {
+    for (let cx = 0; cx < GS; cx++) {
+      // Sinusoidal base gradient + random variation
+      const baseT = ambient
+        + Math.sin(cx / GS * Math.PI) * Math.sin(cy / GS * Math.PI) * 0.28
+        + (rand() - 0.5) * 0.15;
+      tempField[cy * GS + cx] = clamp(baseT, 0.02, 0.98);
+    }
+  }
+  // Warm up energy source zones immediately
+  for (let si = 0; si < eSrc.length; si++) {
+    const cx = Math.min(GS - 1, (eSrc[si].x * GS) | 0);
+    const cy = Math.min(GS - 1, (eSrc[si].y * GS) | 0);
+    tempField[cy * GS + cx] = clamp(tempField[cy * GS + cx] + eSrc[si].str * 0.5, 0, 1);
+  }
+  // Seed cold pockets at obstacles
+  for (let oi = 0; oi < eObs.length; oi++) {
+    const cx = Math.min(GS - 1, (eObs[oi].x * GS) | 0);
+    const cy = Math.min(GS - 1, (eObs[oi].y * GS) | 0);
+    tempField[cy * GS + cx] = clamp(tempField[cy * GS + cx] - 0.3, 0, 1);
+  }
+}
+
 // ── ENVIRONMENT ───────────────────────────────────────────────────────────────
 function tickEnv() {
   for (let i = 0; i < eSrc.length; i++) {
@@ -210,6 +289,7 @@ function tickEnv() {
     sabESrcPos[i * 2 + 1] = s.y;
     sabESrcStr[i]          = s.str;
   }
+  diffuseTemp();
 }
 
 // ── SIMULATION STEP ───────────────────────────────────────────────────────────
@@ -231,16 +311,30 @@ function simStep() {
     const maxAge = T_MAX_AGE[pty[i]];
     if (pag[i] >= maxAge) { toKill.push(i); continue; }
 
+    // Sample local temperature at this particle's grid cell
+    const gx = Math.min((px[i] * GS) | 0, GS - 1);
+    const gy = Math.min((py[i] * GS) | 0, GS - 1);
+    const cellT = tempField[gy * GS + gx];
+
+    // Thermal stress: deviation from species optimal temp increases drain
+    const optT    = T_OPT_TEMP[pty[i]];
+    const thermalDev = Math.abs(cellT - optT);
+    const thermalStressFactor = 1 + thermalDev * TEMP_STRESS;
+
     const senFrac = pag[i] > maxAge * 0.7
       ? 1 + ((pag[i] - maxAge * 0.7) / (maxAge * 0.3)) * 1.5
       : 1;
-    pen[i] -= DRAIN_BASE * flux * senFrac;
+    pen[i] -= DRAIN_BASE * flux * senFrac * thermalStressFactor;
 
-    const spd = gSpeed(i) * spMult * 18;
+    // Kinetic energy from temperature: hot zones make particles move faster
+    const kineticMult = 1 + (cellT - 0.5) * TEMP_KINETIC;
+    const spd = gSpeed(i) * spMult * 18 * kineticMult;
     px[i]  = wrap(px[i]  + pvx[i] * spd);
     py[i]  = wrap(py[i]  + pvy[i] * spd);
-    pvx[i] = pvx[i] * 0.96 + rf(-0.0018, 0.0018);
-    pvy[i] = pvy[i] * 0.96 + rf(-0.0018, 0.0018);
+    // Random thermal jitter proportional to local temperature
+    const thermalJitter = 0.0012 + cellT * 0.0018;
+    pvx[i] = pvx[i] * 0.96 + (rand() - 0.5) * thermalJitter * 2;
+    pvy[i] = pvy[i] * 0.96 + (rand() - 0.5) * thermalJitter * 2;
     const vl = pvx[i]*pvx[i] + pvy[i]*pvy[i];
     if (vl > 0.012) { const inv = 0.11 / Math.sqrt(vl); pvx[i] *= inv; pvy[i] *= inv; }
 
@@ -387,6 +481,9 @@ function simStep() {
 
     if (pag[i] % REPRO_INTERVAL === 0 && freeList.length > 0) {
       let thr = gReproThr(i);
+      // Temperature modulates reproduction: optimal temp lowers threshold, deviation raises it
+      const thermalReproDev = Math.abs(cellT - T_OPT_TEMP[pty[i]]);
+      thr += thermalReproDev * 0.18;   // thermally stressed = harder to reproduce
       if (pty[i] === 1) {
         for (let si = 0; si < eSrc.length; si++) {
           if (tdist2(px[i], py[i], eSrc[si].x, eSrc[si].y) < 0.0144) { thr *= 0.6; break; }
@@ -405,7 +502,7 @@ function simStep() {
 
   if (aliveCount < 80 && freeList.length > 0) {
     for (let n = 0; n < 30 && freeList.length > 0; n++) spawn(-1);
-    addEv('evo', 'Mass emergence — population rescued', 'evo');
+    addEv('evo', '◆ VAULT ALERT — mass emergence, population stabilized', 'evo');
   }
 
   tick++;
@@ -451,7 +548,7 @@ function extinctionPulse() {
   for (let ai = 0; ai < aliveList.length; ai++) {
     if (rand() < 0.05) { pty[aliveList[ai]] = ri(NTYPES); n++; }
   }
-  addEv('evo', `EXTINCTION PULSE — ${n} forced mutations`, 'evo');
+  addEv('evo', `◆ EXTINCTION PULSE — ${n} forced rad-mutations`, 'evo');
 }
 
 function checkStagnation() {
@@ -485,10 +582,13 @@ self.onmessage = function(e) {
     sabAliveList = new Int32Array(msg.sab,   L.ALIVE, MAX_P);
     sabESrcPos   = new Float32Array(msg.sab, L.EPOS, ESRC_N * 2);
     sabESrcStr   = new Float32Array(msg.sab, L.ESTR, ESRC_N);
+    tempField    = new Float32Array(msg.sab, L.TEMP, GS * GS);
 
     cfg       = msg.cfg;
     eSrc      = msg.eSrc;
     eObs      = msg.eObs;
+    if (!cfg.tempLevel) cfg.tempLevel = 0.5; // default if not sent
+    tempDiffuseTick = 0;
     freeList  = msg.freeList;
     aliveList = msg.aliveList;
     aliveCount = msg.aliveCount;
@@ -501,6 +601,9 @@ self.onmessage = function(e) {
     chartPtr = 0; chartLen = 0;
     prevChartBirths = 0; prevChartDeaths = 0; lastChartSampleT = 0;
     stagnantFrames = 0; lastPulseBirths = 0; lastPulseDeaths = 0;
+
+    // Initialize temperature field
+    initTempField();
 
     // Publish initial counts
     for (let ai = 0; ai < aliveCount; ai++) sabAliveList[ai] = aliveList[ai];
