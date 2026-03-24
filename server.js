@@ -5,6 +5,13 @@ const os      = require('os');
 const app  = express();
 const PORT = process.env.PORT || 3000;
 
+// Enable SharedArrayBuffer in browsers (required for Web Worker sim)
+app.use((_req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy',  'same-origin');
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // System RAM stats for the hardware monitor panel

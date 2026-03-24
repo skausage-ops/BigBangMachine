@@ -270,6 +270,29 @@ let eSrcPos, eSrcStr;
 let tick, paused, totBirths, totDeaths, totMuts, selIdx;
 let evLog = [];
 
+// ── Web Worker / SharedArrayBuffer ──────────────────────────────────────────
+let sabParticles = null, sabCtrl = null, sabAliveList = null;
+let simWorker = null, workerMode = false;
+
+// SAB memory layout (must mirror sim-worker.js exactly)
+function makeSabLayout(mp) {
+  const C   = 32;          // 8 × Uint32 control block
+  const PX  = C;
+  const PY  = PX  + mp * 4;
+  const PVX = PY  + mp * 4;
+  const PVY = PVX + mp * 4;
+  const PEN = PVY + mp * 4;
+  const PTY = PEN + mp * 4;           // Uint8[mp]
+  const PAL = PTY + mp;               // Uint8[mp]
+  const PGE = PAL + mp;               // Uint8[mp * GENOME]
+  const PAG = PGE + mp * GENOME;      // Uint32[mp]  — offset = C + mp*30
+  const ALIVE = PAG + mp * 4;         // Int32[mp]   — offset = C + mp*34
+  const EPOS  = ALIVE + mp * 4;       // Float32[ESRC_N * 2]
+  const ESTR  = EPOS + ESRC_N * 2 * 4;// Float32[ESRC_N]
+  const SIZE  = ESTR + ESRC_N * 4;
+  return { PX, PY, PVX, PVY, PEN, PTY, PAL, PGE, PAG, ALIVE, EPOS, ESTR, SIZE };
+}
+
 // Neighbor buffer — avoids per-particle allocation
 const N_BUF = new Int32Array(2048);
 let nBufCount = 0;
@@ -832,13 +855,11 @@ const L = {
   es: gl.getAttribLocation(pEngy, 'a_str'),
 };
 
-const bPos  = gl.createBuffer();
-const bEn   = gl.createBuffer();
-const bTy   = gl.createBuffer();
+const bPart = gl.createBuffer(); // single interleaved particle buffer [x,y,energy,type]
 const bEPos = gl.createBuffer();
 const bEStr = gl.createBuffer();
 
-let rPos, rEn, rTy; // render arrays, allocated once
+let rInterleaved; // interleaved render array [x, y, energy, type] per particle
 
 gl.enable(gl.BLEND);
 gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive
@@ -863,32 +884,28 @@ function render() {
   gl.vertexAttribPointer(L.es, 1, gl.FLOAT, false, 0, 0);
   gl.drawArrays(gl.POINTS, 0, ESRC_N);
 
-  // Particles
-  const n = aliveCount;
+  // Particles — interleaved [x, y, energy, type] per particle
+  const n = workerMode ? Atomics.load(sabCtrl, 2) : aliveCount;
   if (!n) return;
-  let ri = 0;
-  for (let ai = 0; ai < aliveList.length; ai++) {
-    const i = aliveList[ai];
-    rPos[ri*2]   = px[i];
-    rPos[ri*2+1] = py[i];
-    rEn[ri] = pen[i];
-    rTy[ri] = pty[i];
-    ri++;
+  const aList = workerMode ? sabAliveList : aliveList;
+  for (let ai = 0; ai < n; ai++) {
+    const i = aList[ai];
+    const base = ai * 4;
+    rInterleaved[base]   = px[i];
+    rInterleaved[base+1] = py[i];
+    rInterleaved[base+2] = pen[i];
+    rInterleaved[base+3] = pty[i];
   }
 
   gl.useProgram(pPart);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bPos);
-  gl.bufferData(gl.ARRAY_BUFFER, rPos.subarray(0, n*2), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPart);
+  gl.bufferData(gl.ARRAY_BUFFER, rInterleaved.subarray(0, n * 4), gl.DYNAMIC_DRAW);
   gl.enableVertexAttribArray(L.pp);
-  gl.vertexAttribPointer(L.pp, 2, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bEn);
-  gl.bufferData(gl.ARRAY_BUFFER, rEn.subarray(0, n), gl.DYNAMIC_DRAW);
+  gl.vertexAttribPointer(L.pp, 2, gl.FLOAT, false, 16, 0);   // stride 16, offset 0
   gl.enableVertexAttribArray(L.pe);
-  gl.vertexAttribPointer(L.pe, 1, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bTy);
-  gl.bufferData(gl.ARRAY_BUFFER, rTy.subarray(0, n), gl.DYNAMIC_DRAW);
+  gl.vertexAttribPointer(L.pe, 1, gl.FLOAT, false, 16, 8);   // stride 16, offset 8
   gl.enableVertexAttribArray(L.pt);
-  gl.vertexAttribPointer(L.pt, 1, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(L.pt, 1, gl.FLOAT, false, 16, 12);  // stride 16, offset 12
   gl.drawArrays(gl.POINTS, 0, n);
 }
 
@@ -912,13 +929,15 @@ function updateDash() {
   document.getElementById('s-muts').textContent   = totMuts.toLocaleString();
   document.getElementById('s-fps').textContent    = fps;
 
+  const dashN    = workerMode ? Atomics.load(sabCtrl, 2) : aliveCount;
+  const dashList = workerMode ? sabAliveList : aliveList;
   let sumE = 0;
-  for (let ai = 0; ai < aliveList.length; ai++) sumE += pen[aliveList[ai]];
-  document.getElementById('s-eng').textContent = aliveCount ? (sumE/aliveCount).toFixed(3) : '0.000';
+  for (let ai = 0; ai < dashN; ai++) sumE += pen[dashList[ai]];
+  document.getElementById('s-eng').textContent = dashN ? (sumE/dashN).toFixed(3) : '0.000';
 
   // Species
   const counts = new Array(NTYPES).fill(0);
-  for (let ai = 0; ai < aliveList.length; ai++) counts[pty[aliveList[ai]]]++;
+  for (let ai = 0; ai < dashN; ai++) counts[pty[dashList[ai]]]++;
   const maxC = Math.max(...counts, 1);
   let html = '';
   for (let t = 0; t < NTYPES; t++) {
@@ -979,11 +998,11 @@ function updateDash() {
   }
   // Particle stats
   const cap = parseInt(document.getElementById('sl-cap').value, 10);
-  document.getElementById('hw-particles').textContent = aliveCount.toLocaleString();
-  document.getElementById('hw-headroom').textContent  = (cap - aliveCount).toLocaleString();
+  document.getElementById('hw-particles').textContent = dashN.toLocaleString();
+  document.getElementById('hw-headroom').textContent  = (cap - dashN).toLocaleString();
 
-  // Phylo mini-map
-  drawPhylo();
+  // Phylo mini-map — throttled to every 4th update (saves 15–30ms/sec)
+  if ((tick & 3) === 0) drawPhylo();
 }
 
 // ── Hardware: poll /api/system every 4 s ─────────────────────────────────────
@@ -1010,22 +1029,27 @@ function drawPhylo() {
   ctx.fillStyle = '#00050a';
   ctx.fillRect(0, 0, W, H);
 
-  // Energy sources
+  // Energy sources — use SAB values in worker mode so positions are live
   for (let i = 0; i < eSrc.length; i++) {
-    const s = eSrc[i];
-    const grd = ctx.createRadialGradient(s.x*W, s.y*H, 0, s.x*W, s.y*H, s.r*W*0.5);
-    grd.addColorStop(0, `rgba(255,200,50,${s.str*0.25})`);
+    const ex  = workerMode ? eSrcPos[i*2]     : eSrc[i].x;
+    const ey  = workerMode ? eSrcPos[i*2+1]   : eSrc[i].y;
+    const estr= workerMode ? eSrcStr[i]        : eSrc[i].str;
+    const er  = eSrc[i].r; // radius never changes
+    const grd = ctx.createRadialGradient(ex*W, ey*H, 0, ex*W, ey*H, er*W*0.5);
+    grd.addColorStop(0, `rgba(255,200,50,${estr*0.25})`);
     grd.addColorStop(1, 'rgba(255,200,50,0)');
     ctx.beginPath();
-    ctx.arc(s.x*W, s.y*H, s.r*W*0.5, 0, Math.PI*2);
+    ctx.arc(ex*W, ey*H, er*W*0.5, 0, Math.PI*2);
     ctx.fillStyle = grd;
     ctx.fill();
   }
 
-  // Particles (sampled)
-  const step = Math.max(1, (aliveList.length / 600) | 0);
-  for (let ai = 0; ai < aliveList.length; ai += step) {
-    const i = aliveList[ai];
+  // Particles (sampled) — use SAB alive list in worker mode
+  const phyloN    = workerMode ? Atomics.load(sabCtrl, 2) : aliveCount;
+  const phyloList = workerMode ? sabAliveList : aliveList;
+  const step = Math.max(1, (phyloN / 600) | 0);
+  for (let ai = 0; ai < phyloN; ai += step) {
+    const i = phyloList[ai];
     const [r,g,b] = T_COLOR[pty[i]];
     ctx.fillStyle = `rgba(${(r*255)|0},${(g*255)|0},${(b*255)|0},${0.45 + pen[i]*0.55})`;
     ctx.fillRect(px[i]*W - 0.5, py[i]*H - 0.5, 1.5, 1.5);
@@ -1129,8 +1153,17 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function handleWorkerMessage(e) {
+  const msg = e.data;
+  if (msg.type === 'events') {
+    for (const ev of msg.events) evLog.unshift(ev);
+    if (evLog.length > MAX_EVENTS) evLog.length = MAX_EVENTS;
+  }
+}
+
 function togglePause() {
   paused = !paused;
+  if (simWorker) simWorker.postMessage({ type: 'pause', paused });
   document.getElementById('paused').style.display = paused ? 'block' : 'none';
   document.getElementById('btn-pause').textContent = paused ? 'RESUME [SPACE]' : 'PAUSE [SPACE]';
 }
@@ -1138,14 +1171,17 @@ function togglePause() {
 document.getElementById('sl-spd').addEventListener('input', e => {
   cfg.speedMult = SPEEDS[+e.target.value];
   document.getElementById('lbl-spd').textContent = SPEEDS[+e.target.value] + '×';
+  if (simWorker) simWorker.postMessage({ type: 'cfg', cfg: { speedMult: cfg.speedMult } });
 });
 document.getElementById('sl-mut').addEventListener('input', e => {
   cfg.mutBase = +e.target.value / 1000;
   document.getElementById('lbl-mut').textContent = cfg.mutBase.toFixed(3);
+  if (simWorker) simWorker.postMessage({ type: 'cfg', cfg: { mutBase: cfg.mutBase } });
 });
 document.getElementById('sl-flux').addEventListener('input', e => {
   cfg.energyFlux = +e.target.value / 100;
   document.getElementById('lbl-flux').textContent = cfg.energyFlux.toFixed(1) + '×';
+  if (simWorker) simWorker.postMessage({ type: 'cfg', cfg: { energyFlux: cfg.energyFlux } });
 });
 document.getElementById('sl-cap').addEventListener('input', e => {
   document.getElementById('lbl-cap').textContent = (+e.target.value).toLocaleString();
@@ -1175,8 +1211,10 @@ canvas.addEventListener('click', e => {
   const mx = e.clientX / canvas.clientWidth;
   const my = e.clientY / canvas.clientHeight;
   let best = -1, bestD = 0.04 * 0.04;
-  for (let ai = 0; ai < aliveList.length; ai++) {
-    const i = aliveList[ai];
+  const clickN    = workerMode ? Atomics.load(sabCtrl, 2) : aliveCount;
+  const clickList = workerMode ? sabAliveList : aliveList;
+  for (let ai = 0; ai < clickN; ai++) {
+    const i = clickList[ai];
     const d2 = tdist2(mx, my, px[i], py[i]);
     if (d2 < bestD) { bestD = d2; best = i; }
   }
@@ -1203,48 +1241,52 @@ function doScreenshot() {
 let lastT = 0;
 
 function loop(t) {
-  if (!paused) {
-    const steps = cfg.speedMult;
-    for (let s = 0; s < steps; s++) simStep();
-  }
-  render();
-  // Time-based dashboard update (fixes freeze when speedMult is a multiple of 8)
-  if (t - lastDashT >= 100) { updateDash(); lastDashT = t; }
-  // Stagnation detection — trigger extinction pulse if no births/deaths for ~8 seconds
-  if (!paused) {
-    if (totBirths === lastPulseBirths && totDeaths === lastPulseDeaths) {
-      stagnantFrames++;
-      if (stagnantFrames >= 480) { extinctionPulse(); stagnantFrames = 0; }
-    } else {
-      stagnantFrames = 0;
-      lastPulseBirths = totBirths;
-      lastPulseDeaths = totDeaths;
+  if (workerMode) {
+    // Worker is running the simulation — pull stats from the SAB control block
+    aliveCount = Atomics.load(sabCtrl, 2);
+    tick       = Atomics.load(sabCtrl, 3);
+    totBirths  = Atomics.load(sabCtrl, 4);
+    totDeaths  = Atomics.load(sabCtrl, 5);
+    totMuts    = Atomics.load(sabCtrl, 6);
+  } else {
+    // Fallback: run simulation synchronously on the main thread
+    if (!paused) {
+      const steps = cfg.speedMult;
+      for (let s = 0; s < steps; s++) simStep();
+    }
+    // Chart + stagnation handled here in fallback mode
+    if (!paused) {
+      if (totBirths === lastPulseBirths && totDeaths === lastPulseDeaths) {
+        stagnantFrames++;
+        if (stagnantFrames >= 480) { extinctionPulse(); stagnantFrames = 0; }
+      } else {
+        stagnantFrames = 0;
+        lastPulseBirths = totBirths;
+        lastPulseDeaths = totDeaths;
+      }
+    }
+    if (t - lastChartSampleT >= 500) {
+      const db = totBirths - prevChartBirths;
+      const dd = totDeaths - prevChartDeaths;
+      prevChartBirths = totBirths; prevChartDeaths = totDeaths;
+      chartTickBuf[chartPtr]  = tick;
+      chartAliveBuf[chartPtr] = aliveCount;
+      chartBRateBuf[chartPtr] = db;
+      chartDRateBuf[chartPtr] = dd;
+      const sc = new Array(NTYPES).fill(0);
+      for (let ai = 0; ai < aliveList.length; ai++) sc[pty[aliveList[ai]]]++;
+      for (let ti = 0; ti < NTYPES; ti++) chartSpecBuf[ti][chartPtr] = sc[ti];
+      chartPtr = (chartPtr + 1) % CHART_CAP;
+      if (chartLen < CHART_CAP) chartLen++;
+      lastChartSampleT = t;
+      genesisBroadcast.postMessage({
+        type: 'snapshot', tick, alive: aliveCount, births: db, deaths: dd,
+        species: sc, cap: cfg.cap, ts: Date.now()
+      });
     }
   }
-  // Chart data sampling every 500ms
-  if (t - lastChartSampleT >= 500) {
-    const db = totBirths - prevChartBirths;
-    const dd = totDeaths - prevChartDeaths;
-    prevChartBirths = totBirths; prevChartDeaths = totDeaths;
-    chartTickBuf[chartPtr]  = tick;
-    chartAliveBuf[chartPtr] = aliveCount;
-    chartBRateBuf[chartPtr] = db;
-    chartDRateBuf[chartPtr] = dd;
-    const sc = new Array(NTYPES).fill(0);
-    for (let ai = 0; ai < aliveList.length; ai++) sc[pty[aliveList[ai]]]++;
-    for (let ti = 0; ti < NTYPES; ti++) chartSpecBuf[ti][chartPtr] = sc[ti];
-    chartPtr = (chartPtr + 1) % CHART_CAP;
-    if (chartLen < CHART_CAP) chartLen++;
-    lastChartSampleT = t;
-    genesisBroadcast.postMessage({
-      type: 'snapshot',
-      tick, alive: aliveCount,
-      births: db, deaths: dd,
-      species: sc,
-      cap: cfg.cap,
-      ts: Date.now()
-    });
-  }
+  render();
+  if (t - lastDashT >= 100) { updateDash(); lastDashT = t; }
   lastT = t;
   requestAnimationFrame(loop);
 }
@@ -1265,10 +1307,8 @@ function initUniverse(seed) {
   initHash();
   initEnv();
 
-  // Render arrays sized to max
-  rPos = new Float32Array(MAX_P * 2);
-  rEn  = new Float32Array(MAX_P);
-  rTy  = new Float32Array(MAX_P);
+  // Interleaved render array sized to max — [x, y, energy, type] per particle
+  rInterleaved = new Float32Array(MAX_P * 4);
 
   // Seeded diversity: 60% Primordial, ~6% each of types 1-5, ~5% each of 6-7
   // Pre-populates the food chain so no single type can dominate before others exist
@@ -1300,7 +1340,81 @@ function initUniverse(seed) {
   chartPtr = 0; chartLen = 0;
   prevChartBirths = 0; prevChartDeaths = 0; lastChartSampleT = 0;
   stagnantFrames = 0; lastPulseBirths = 0; lastPulseDeaths = 0;
-  genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
+
+  // ── Spawn Web Worker if SharedArrayBuffer is available ──────────────────
+  if (typeof SharedArrayBuffer !== 'undefined') {
+    const L = makeSabLayout(MAX_P);
+    sabParticles = new SharedArrayBuffer(L.SIZE);
+
+    // Create typed array views for the main thread (render + inspector read from these)
+    sabCtrl      = new Uint32Array(sabParticles, 0, 8);
+    px           = new Float32Array(sabParticles, L.PX,  MAX_P);
+    py           = new Float32Array(sabParticles, L.PY,  MAX_P);
+    pvx          = new Float32Array(sabParticles, L.PVX, MAX_P);
+    pvy          = new Float32Array(sabParticles, L.PVY, MAX_P);
+    pen          = new Float32Array(sabParticles, L.PEN, MAX_P);
+    pty          = new Uint8Array(sabParticles,   L.PTY, MAX_P);
+    pal          = new Uint8Array(sabParticles,   L.PAL, MAX_P);
+    pge          = new Uint8Array(sabParticles,   L.PGE, MAX_P * GENOME);
+    pag          = new Uint32Array(sabParticles,  L.PAG, MAX_P);
+    sabAliveList = new Int32Array(sabParticles,   L.ALIVE, MAX_P);
+    // Energy source render buffers live in SAB so worker can update them
+    eSrcPos      = new Float32Array(sabParticles, L.EPOS, ESRC_N * 2);
+    eSrcStr      = new Float32Array(sabParticles, L.ESTR, ESRC_N);
+
+    // Particle arrays now point to SAB — clear and re-seed directly into shared memory
+    freeList.length = 0;
+    aliveList.length = 0;
+    aliveCount = 0;
+    for (let i = MAX_P - 1; i >= 0; i--) { pal[i] = 0; freeList.push(i); }
+
+    // Re-run seeding into SAB-backed arrays
+    function seedType2() {
+      const r = rand();
+      if (r < 0.60) return 0; if (r < 0.66) return 1; if (r < 0.72) return 2;
+      if (r < 0.78) return 3; if (r < 0.84) return 4; if (r < 0.90) return 5;
+      if (r < 0.95) return 6; return 7;
+    }
+    for (let n = 0; n < cfg.cap && freeList.length > 0; n++) {
+      const i = freeList.pop();
+      pal[i] = 1; pag[i] = 0;
+      px[i] = rand(); py[i] = rand();
+      pvx[i] = rf(-0.003, 0.003); pvy[i] = rf(-0.003, 0.003);
+      pen[i] = rf(0.4, 0.8);
+      pty[i] = seedType2();
+      for (let g = 0; g < GENOME; g++) sg(i, g, ri(256));
+      sg(i, 2, 80 + ri(120)); sg(i, 3, 80 + ri(100)); sg(i, 4, 70 + ri(120));
+    }
+
+    // Initialize eSrcPos / eSrcStr from current eSrc state
+    for (let i = 0; i < eSrc.length; i++) {
+      eSrcPos[i * 2] = eSrc[i].x; eSrcPos[i * 2 + 1] = eSrc[i].y;
+      eSrcStr[i] = eSrc[i].str;
+    }
+
+    if (simWorker) { simWorker.terminate(); simWorker = null; }
+    simWorker = new Worker('/sim-worker.js');
+    simWorker.onmessage = handleWorkerMessage;
+    simWorker.postMessage({
+      type:       'init',
+      sab:        sabParticles,
+      MAX_P,
+      cfg:        { ...cfg },
+      eSrc:       JSON.parse(JSON.stringify(eSrc)),
+      eObs:       JSON.parse(JSON.stringify(eObs)),
+      freeList:   Array.from(freeList),
+      aliveList:  Array.from(aliveList),
+      aliveCount,
+      tick, totBirths, totDeaths, totMuts,
+      seed:       _seed,
+    });
+    workerMode = true;
+    genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
+  } else {
+    // No SharedArrayBuffer — run sim on main thread as before
+    workerMode = false;
+    genesisBroadcast.postMessage({ type: 'reset', ts: Date.now() });
+  }
 
   addEv('evo', `Genesis — ${cfg.cap} particles seeded across all species. Let the selection begin.`, 'evo');
   updateDash();
