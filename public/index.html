@@ -172,6 +172,7 @@ input[type=range] { width: 100%; accent-color: var(--pip-amber); height: 12px; c
     <div class="sr"><span>MUTATIONS</span><span class="sv" id="s-muts">0</span></div>
     <div class="sr"><span>MEAN RAD</span><span class="sv" id="s-eng">0.000</span></div>
     <div class="sr"><span>FPS</span><span class="sv" id="s-fps">0</span></div>
+    <canvas id="fps-spark" width="210" height="32" style="display:block;margin-top:3px;width:100%;image-rendering:pixelated;border:1px solid #4a3200;background:#0a0800"></canvas>
   </div>
 
   <!-- Lifeforms Panel -->
@@ -280,7 +281,7 @@ const ENERGY_GAIN = 0.00055;
 // Max lifespan in sim-frames per type — creates generational turnover & GoL-like waves
 // [Primordial, Phototroph, Predator, Herbivore, Decomposer, Symbiont, Catalyst, Parasite]
 const T_MAX_AGE = [420, 360, 300, 340, 480, 320, 260, 240];
-const SPEEDS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64];
+const SPEEDS = [0, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64];
 
 const T_NAMES  = ['Primordial','Rad-Bloom','Rad-Scorpion','Brahmini','Mirelurk','Bloatfly','Stingwing','Gulper'];
 const T_CSS    = ['#888','#1e1','#e22','#36f','#d72','#1ee','#ee1','#b1f'];
@@ -990,13 +991,18 @@ function render() {
 // DASHBOARD
 // ============================================================
 let frameCount = 0, lastFpsT = performance.now(), fps = 0;
+const FPS_HISTORY_CAP = 210;  // one sample per pixel at canvas width
+const fpsHistory = [];
+let fpsSparkCtx = null;
 
 function updateDash() {
   const now = performance.now();
   frameCount++;
+  let fpsUpdated = false;
   if (now - lastFpsT > 600) {
     fps = Math.round(frameCount * 1000 / (now - lastFpsT));
     frameCount = 0; lastFpsT = now;
+    fpsUpdated = true;
   }
 
   document.getElementById('s-tick').textContent   = tick.toLocaleString();
@@ -1004,7 +1010,14 @@ function updateDash() {
   document.getElementById('s-births').textContent = totBirths.toLocaleString();
   document.getElementById('s-deaths').textContent = totDeaths.toLocaleString();
   document.getElementById('s-muts').textContent   = totMuts.toLocaleString();
-  document.getElementById('s-fps').textContent    = fps;
+  document.getElementById('s-fps').textContent = fps;
+
+  // FPS sparkline — record sample each time fps recalculates (~600ms)
+  if (fpsUpdated) {
+    fpsHistory.push(fps);
+    if (fpsHistory.length > FPS_HISTORY_CAP) fpsHistory.shift();
+    drawFpsSparkline();
+  }
 
   const dashN    = workerMode ? Atomics.load(sabCtrl, 2) : aliveCount;
   const dashList = workerMode ? sabAliveList : aliveList;
@@ -1099,6 +1112,64 @@ function updateDash() {
   });
   setTimeout(pollHW, 4000);
 })();
+
+function drawFpsSparkline() {
+  if (!fpsSparkCtx) {
+    const el = document.getElementById('fps-spark');
+    if (!el) return;
+    fpsSparkCtx = el.getContext('2d');
+  }
+  const ctx = fpsSparkCtx;
+  const W = 210, H = 32;
+  ctx.fillStyle = '#0a0800';
+  ctx.fillRect(0, 0, W, H);
+
+  if (fpsHistory.length < 2) return;
+
+  // Target line at 60 FPS
+  const TARGET = 60;
+  const maxFps = Math.max(TARGET, ...fpsHistory);
+  const minFps = Math.min(...fpsHistory);
+
+  // Dim target line
+  const ty = H - Math.round((TARGET / maxFps) * (H - 4)) - 2;
+  ctx.strokeStyle = 'rgba(200,136,26,0.2)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(0, ty); ctx.lineTo(W, ty); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // FPS line
+  const n = fpsHistory.length;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = Math.round((i / (FPS_HISTORY_CAP - 1)) * (W - 1));
+    const y = H - Math.round((fpsHistory[i] / maxFps) * (H - 4)) - 2;
+    const c = fpsHistory[i] >= TARGET * 0.9 ? '#ffd52c'
+            : fpsHistory[i] >= TARGET * 0.5 ? '#de9b34'
+            : '#c84400';
+    ctx.strokeStyle = c;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    // Flush segment on color change or at end
+    const nextC = i + 1 < n
+      ? (fpsHistory[i+1] >= TARGET * 0.9 ? '#ffd52c'
+        : fpsHistory[i+1] >= TARGET * 0.5 ? '#de9b34' : '#c84400')
+      : null;
+    if (nextC !== c || i === n - 1) { ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y); }
+  }
+
+  // Min FPS label
+  const minLabel = minFps + ' min';
+  ctx.fillStyle = '#9b6c00';
+  ctx.font = '10px VT323';
+  ctx.fillText(minLabel, 2, H - 2);
+  // Current FPS label at right
+  const curFps = fpsHistory[fpsHistory.length - 1];
+  const curColor = curFps >= TARGET * 0.9 ? '#ffd52c' : curFps >= TARGET * 0.5 ? '#de9b34' : '#c84400';
+  ctx.fillStyle = curColor;
+  ctx.fillText(curFps + ' fps', W - 38, H - 2);
+}
 
 function drawPhylo() {
   const pc = document.getElementById('phylo');

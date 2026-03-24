@@ -632,7 +632,7 @@ self.onmessage = function(e) {
 // ── RUN LOOP ──────────────────────────────────────────────────────────────────
 function runLoop() {
   function step() {
-    if (!paused) {
+    if (!paused && cfg.speedMult > 0) {
       simStep();
 
       // Publish alive list to SAB before updating count (release fence)
