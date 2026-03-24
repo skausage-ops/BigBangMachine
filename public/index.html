@@ -67,6 +67,31 @@ body {
   box-shadow: inset 4px 0 12px rgba(200,136,26,0.1);
 }
 
+/* ── TikTok mode ─────────────────────── */
+body.tiktok-mode #left-bar,
+body.tiktok-mode #right-bar { display: none; }
+body.tiktok-mode {
+  justify-content: center;
+  align-items: center;
+  background: #000;
+}
+body.tiktok-mode #sim-wrap {
+  flex: none;
+  aspect-ratio: 9 / 16;
+  height: 100vh;
+  width: auto;
+  max-width: 100vw;
+}
+#btn-tiktok {
+  background: #1a003a;
+  border-color: #9b4dff;
+  color: #cc88ff;
+  text-shadow: 0 0 6px #9b4dff;
+  letter-spacing: 2px;
+}
+#btn-tiktok:hover { background: #2d0060; border-color: #cc88ff; box-shadow: 0 0 10px rgba(155,77,255,0.5); }
+body.tiktok-mode #btn-tiktok { background: #2d0060; border-color: #cc88ff; color: #fff; }
+
 /* ── Simulation viewport ──────────────── */
 #sim-wrap {
   flex: 1;
@@ -222,6 +247,7 @@ input[type=range] { width: 100%; accent-color: var(--pip-amber); height: 12px; c
     <button id="btn-pause">❚❚ STASIS [SPC]</button>
     <button id="btn-chart">📊 METRICS [C]</button>
     <button id="btn-export">▼ EXPORT DATA</button>
+    <button id="btn-tiktok">▶ TIKTOK MODE</button>
     <div id="seed-row">
       <input id="seed-input" type="text" placeholder="seed (blank=random)" maxlength="12">
       <button style="width:auto;padding:4px 8px" id="btn-seed">GO</button>
@@ -1345,6 +1371,11 @@ document.getElementById('btn-new').addEventListener('click', () => {
 document.getElementById('btn-pause').addEventListener('click', togglePause);
 document.getElementById('btn-chart').addEventListener('click', openChart);
 document.getElementById('btn-export').addEventListener('click', exportData);
+document.getElementById('btn-tiktok').addEventListener('click', () => {
+  const on = document.body.classList.toggle('tiktok-mode');
+  document.getElementById('btn-tiktok').textContent = on ? '✕ EXIT TIKTOK' : '▶ TIKTOK MODE';
+  resize();
+});
 document.getElementById('btn-seed').addEventListener('click', () => {
   cfg.cap = +document.getElementById('sl-cap').value;
   const sv = document.getElementById('seed-input').value.trim();

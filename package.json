@@ -1,7 +1,7 @@
 {
-  "name": "genesis-engine",
+  "name": "big-bang-machine",
   "version": "1.0.0",
-  "description": "Freehold Genesis Engine — WebGL particle evolution simulator",
+  "description": "Big Bang Machine — WebGL particle life simulator. Eight species, temperature gradients, emergent patterns.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
